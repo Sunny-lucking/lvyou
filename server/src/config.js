@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -12,6 +13,33 @@ for (const file of ['.env', '.env.local']) {
   dotenv.config({ path: path.join(ROOT, file), override: false, quiet: true });
 }
 
+/** 解析 AI_EXTRA_HEADERS（JSON 对象），给需要自定义头的服务商用 */
+function parseExtraHeaders() {
+  const raw = (process.env.AI_EXTRA_HEADERS || '').trim();
+  if (!raw) return {};
+  try {
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+    return Object.fromEntries(
+      Object.entries(obj)
+        .filter(([, v]) => typeof v === 'string' || typeof v === 'number')
+        .map(([k, v]) => [k, String(v)]),
+    );
+  } catch {
+    console.warn('[config] AI_EXTRA_HEADERS 不是合法 JSON，已忽略');
+    return {};
+  }
+}
+
+const AI_BASE_URL = (process.env.AI_BASE_URL || 'https://api.deepseek.com/v1').replace(/\/+$/, '');
+const AI_EXTRA_HEADERS = parseExtraHeaders();
+
+// opencode.ai 的 Go 订阅端点要求带 x-opencode-session，否则 400 MissingSessionID。
+// 没显式配置时，用进程内固定的 UUID，等价于「一个会话」。
+if (/opencode\.ai/i.test(AI_BASE_URL) && !AI_EXTRA_HEADERS['x-opencode-session']) {
+  AI_EXTRA_HEADERS['x-opencode-session'] = process.env.AI_SESSION_ID || randomUUID();
+}
+
 export const CONFIG = {
   port: Number(process.env.PORT || 8787),
   amap: {
@@ -20,8 +48,10 @@ export const CONFIG = {
   },
   ai: {
     key: (process.env.AI_API_KEY || '').trim(),
-    baseUrl: (process.env.AI_BASE_URL || 'https://api.deepseek.com/v1').replace(/\/+$/, ''),
+    baseUrl: AI_BASE_URL,
     model: process.env.AI_MODEL || 'deepseek-chat',
+    timeoutMs: Number(process.env.AI_TIMEOUT_MS || 60000),
+    headers: AI_EXTRA_HEADERS,
   },
   // 邮件：SMTP（QQ/163/企业邮箱/阿里云邮件推送都支持）
   mail: {

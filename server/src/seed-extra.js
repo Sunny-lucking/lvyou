@@ -178,6 +178,7 @@ ${stops
 - 这一段路上卫生间不多，提前解决
 - 太阳落山前留 40 分钟往回走`,
     budget: `人均 ${180 + ((seq * 37) % 420)} 元`,
+    duration: theme.dur,
     bestSeason: ['3-5 月', '6-8 月', '9-11 月', '全年'][seq % 4],
     author: { id: AUTHORS[seq % AUTHORS.length] },
     route: { mode: modes[0] || 'walking', modes, stops, city },

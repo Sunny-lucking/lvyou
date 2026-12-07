@@ -200,12 +200,13 @@ try {
   await page.type('.composer textarea', '大理两天怎么骑电动车环湖？');
   await page.keyboard.press('Enter');
   await sleep(500);
+  // 真实模型首字可能 5-10 秒、整段 20-30 秒，超时给足
   await page.waitForFunction(
     () => {
       const el = document.querySelector('.msg.assistant .md');
       return el && el.innerText.length > 120;
     },
-    { timeout: 20000 },
+    { timeout: 120000 },
   );
   const answer = await text('.msg.assistant .md');
   check('AI 流式回答', (answer?.length || 0) > 120, `${answer?.length} 字符`);

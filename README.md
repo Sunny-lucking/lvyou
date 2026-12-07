@@ -7,7 +7,7 @@
 - 前端：Vue 3 + Vite + TypeScript（无 UI 框架，手写设计系统）
 - 后端：Node.js + Express（独立服务，JSON 文件存储）
 - 地图：高德地图 JS API（未配置 Key 时自动降级为内置 SVG 路线示意图）
-- AI：默认内置 Mock 流式回答，填一个环境变量即可切换真实模型
+- AI：默认内置 Mock 流式回答；填 `AI_API_KEY` 即接入真实大模型（任何 OpenAI 兼容服务），失败自动回退 Mock
 
 ![首页](shots/e2e-home.png)
 
@@ -21,7 +21,7 @@
 | 私信 | 从作者主页点「私信」开启会话；消息列表显示最后一条与未读数，聊天页气泡对话、4 秒轮询新消息，底部 Tab 带未读红点 |
 | 路线卡片 | 地图上标出起终点与途经点；**每一段可以单独指定交通方式**（步行/骑行/公交/驾车），地图按段用不同颜色绘制、在段中点标出「骑行 11 分钟」这类标签；下方按段拆开列出换乘/行驶细节，并汇总总距离与总耗时 |
 | 发布攻略 | 封面/正文/基本信息，**最多上传 20 张图片**（首张自动作为封面，可拖动排序、一键设为封面），按顺序添加地点后逐段选择交通工具并实时预览路线，加标签后发布即出现在首页 |
-| AI 助手 | SSE 流式逐字输出、推荐问题、引用社区攻略卡片；按城市/标签检索种子攻略生成建议 |
+| AI 助手 | SSE 流式逐字输出、推荐问题、引用社区攻略卡片；**接入真实模型时会把检索到的攻略作为上下文喂给模型**，让回答基于社区真实路线 |
 | 我的 | 个人主页：**可改昵称、简介、上传头像**，发布数 / 获赞 / 粉丝 / 关注数（点粉丝、关注可看列表），我的攻略可删除，收藏列表（跟账号走） |
 | 登录 | 邮箱验证码登录（不用密码），配置 SMTP 后真的发邮件；发布和收藏会校验登录态，未登录自动跳登录页 |
 
@@ -128,7 +128,60 @@ AI_BASE_URL=https://api.deepseek.com/v1   # 兼容 OpenAI 协议的服务都可�
 AI_MODEL=deepseek-chat
 ```
 
-填好后重启后端即生效，前端代码不用任何改动。调用失败会自动回退到 Mock 回答。
+部分服务商需要额外的请求头，用 `AI_EXTRA_HEADERS` 传 JSON 即可：
+
+```ini
+# opencode.ai 的 Go 订阅端点必须带 x-opencode-session，否则 400 MissingSessionID
+AI_API_KEY=oc_sk_xxxx
+AI_BASE_URL=https://opencode.ai/inference/go/v1
+AI_MODEL=deepseek-v4.1-flash
+# 这一项代码会自动补（随机 UUID），也可以自己指定一个固定的
+AI_SESSION_ID=
+```
+
+填好后**先验证 Key 再重启**（不用重启服务，直接跑）：
+
+```bash
+npm run ai:test -- "大理两天怎么玩"
+```
+
+它会打印首字延迟、总耗时、流式块数，并把失败原因翻译成中文：
+
+| 报错 | 含义 |
+| --- | --- |
+| `401` | Key 无效或过期 |
+| `402` | 余额不足 |
+| `403` | 没有该模型的权限 |
+| `404` | `AI_BASE_URL` 少写 `/v1`，或模型名不对 |
+| `429` | 请求太频繁 / 额度用尽 |
+| `ECONNREFUSED`、`ENOTFOUND` | 地址或端口不对、解析不了域名 |
+
+验证通过后重启 `npm run dev`，聊天页右上角徽标会从「Mock 回答」变成「**已接入模型**」。
+
+### 真实模式下做了什么
+
+- **检索增强**：先把问题里提到的城市/标签/天数拿去社区攻略里检索，取最相关的 3 篇，
+  作为 system 上下文喂给模型，要求它优先参考这些真实路线，并在回答里点出《标题》；
+  同时把这几篇作为「参考攻略」卡片返回给前端（和 Mock 模式同一套检索逻辑）
+- **推理模型支持**：`deepseek-reasoner` 这类会先返回 `reasoning_content`，
+  前端单独渲染成可折叠的「推理中」区块，不混进正文
+- **失败降级**：上游 4xx/5xx/超时会自动回退 Mock 回答，并在聊天页顶部提示
+  「真实模型调用失败，已用内置回答：<原因>」，不会白屏
+- **超时与重试**：默认 60 秒超时（`AI_TIMEOUT_MS` 可调），5xx/429 自动重试 2 次；
+  地址端口写错这类错误直接失败，不让用户干等
+
+### 换其他服务商
+
+只改 `AI_BASE_URL` + `AI_MODEL` 即可，都是 OpenAI 兼容协议：
+
+| 服务 | BASE_URL | 模型示例 |
+| --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` / `deepseek-reasoner` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| Moonshot | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
+| 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-plus` |
+| opencode-go | `https://opencode.ai/inference/go/v1` | `deepseek-v4.1-flash`（需 `x-opencode-session` 头，代码会自动补） |
 
 ## 目录结构
 
@@ -147,6 +200,7 @@ lvyouxianmu/
 │  │  │  ├─ amap.js      # 高德路径规划 / POI 搜索
 │  │  │  ├─ mock-route.js# 演示模式下的模拟路线生成
 │  │  │  ├─ ai-mock.js   # Mock 回答生成
+│  │  │  ├─ ai-retrieval.js # 攻略检索：给真实模型提供上下文
 │  │  │  └─ geo.js       # 距离 / 耗时 / 模式元数据
 │  │  └─ routes/         # guides / route-api / ai / upload
 │  ├─ data/db.json       # 运行时数据（已 gitignore）
@@ -175,7 +229,8 @@ lvyouxianmu/
 | GET | `/api/tags` | 标签与城市聚合 |
 | POST | `/api/route` | `{ stops[], modes[] }` → 按段返回距离、耗时、折线、逐步指引 |
 | GET | `/api/places?keyword=&city=` | 地点联想搜索 |
-| POST | `/api/ai/chat` | SSE 流式对话（`meta` / `delta` / `done` 事件） |
+| POST | `/api/ai/chat` | SSE 流式对话（`sources` / `meta` / `thinking` / `delta` / `done` 事件） |
+| GET | `/api/ai/status` | 当前是 Mock 还是真实模型、用的哪个模型 |
 | POST | `/api/upload` | 图片上传：单张用 `file` 字段，多张用 `files` 字段（≤20 张，单张 ≤8MB） |
 | POST | `/api/auth/code` | 发送邮箱验证码（演示模式直接返回 `devCode`） |
 | POST | `/api/auth/login` | `{ email, code }` → `{ token, user }` |

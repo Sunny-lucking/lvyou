@@ -17,7 +17,8 @@
     "seed:force": "npm --workspace server run seed:force",
     "smoke": "node scripts/smoke.mjs",
     "e2e": "node scripts/e2e.mjs",
-    "mail:test": "node scripts/mail-test.mjs"
+    "mail:test": "node scripts/mail-test.mjs",
+    "ai:test": "node scripts/ai-test.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

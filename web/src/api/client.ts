@@ -220,7 +220,15 @@ export const api = {
 };
 
 export interface ChatHandlers {
-  onMeta?: (payload: { mock?: boolean; sources?: { id: string; title: string; city: string }[]; fallback?: boolean }) => void;
+  onMeta?: (payload: {
+    mock?: boolean;
+    model?: string;
+    sources?: { id: string; title: string; city: string }[];
+    fallback?: boolean;
+    error?: string;
+  }) => void;
+  onSources?: (sources: { id: string; title: string; city: string }[]) => void;
+  onThinking?: (chunk: string) => void;
   onDelta?: (chunk: string) => void;
   onDone?: () => void;
   onError?: (err: Error) => void;
@@ -267,6 +275,8 @@ export async function streamChat(
           continue;
         }
         if (event === 'meta') handlers.onMeta?.(payload);
+        else if (event === 'sources') handlers.onSources?.(payload.sources || []);
+        else if (event === 'thinking') handlers.onThinking?.(payload.delta || '');
         else if (event === 'delta') handlers.onDelta?.(payload.delta || '');
         else if (event === 'done') handlers.onDone?.();
       }

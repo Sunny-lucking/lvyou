@@ -15,6 +15,7 @@ interface Msg {
   content: string;
   sources?: Source[];
   streaming?: boolean;
+  thinking?: string;
 }
 
 const msgs = ref<Msg[]>([]);
@@ -22,6 +23,7 @@ const draft = ref('');
 const streaming = ref(false);
 const isMock = ref(true);
 const suggestions = ref<string[]>([]);
+const fallbackNote = ref('');
 const scroller = ref<HTMLDivElement | null>(null);
 const inputEl = ref<HTMLTextAreaElement | null>(null);
 let controller: AbortController | null = null;
@@ -36,6 +38,7 @@ async function send(text?: string) {
   const content = (text ?? draft.value).trim();
   if (!content || streaming.value) return;
 
+  fallbackNote.value = '';
   draft.value = '';
   if (inputEl.value) inputEl.value.style.height = 'auto';
 
@@ -54,6 +57,14 @@ async function send(text?: string) {
       onMeta: (p) => {
         if (p.sources) msgs.value[idx].sources = p.sources;
         if (typeof p.mock === 'boolean') isMock.value = p.mock;
+        if (p.fallback && p.error) fallbackNote.value = p.error;
+      },
+      onSources: (list) => {
+        msgs.value[idx].sources = list;
+      },
+      onThinking: (d) => {
+        msgs.value[idx].thinking = (msgs.value[idx].thinking || '') + d;
+        scrollToBottom();
       },
       onDelta: (d) => {
         msgs.value[idx].content += d;
@@ -149,6 +160,10 @@ onMounted(async () => {
               <AppIcon name="sparkles" :size="14" />
             </span>
             <div class="msg-body">
+              <div v-if="m.thinking" class="thinking">
+                <span class="think-label">推理中</span>
+                <p>{{ m.thinking }}</p>
+              </div>
               <div class="bubble">
                 <div v-if="m.role === 'assistant'" class="md" v-html="renderMarkdown(m.content)" />
                 <p v-else class="plain">{{ m.content }}</p>
@@ -173,6 +188,10 @@ onMounted(async () => {
             </div>
           </div>
         </div>
+
+        <p v-if="fallbackNote" class="fallback-note">
+          真实模型调用失败，已用内置回答：{{ fallbackNote }}
+        </p>
 
         <form class="composer" @submit.prevent="send()">
           <textarea
@@ -292,6 +311,8 @@ onMounted(async () => {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
+  flex: none;
 }
 
 .badge.demo {
@@ -459,8 +480,7 @@ onMounted(async () => {
 .sources {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
+  gap: 6px;  align-items: center;
   margin-top: 9px;
 }
 
@@ -706,5 +726,44 @@ onMounted(async () => {
   .composer textarea {
     font-size: 16px;
   }
+}
+
+/* ---------------- 真实模型：推理过程 / 失败提示 ---------------- */
+.thinking {
+  margin-bottom: 6px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  border: 1px dashed var(--line-2);
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.think-label {
+  display: inline-block;
+  margin-bottom: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--brand);
+  letter-spacing: 0.04em;
+}
+
+.thinking p {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.fallback-note {
+  margin: 0 12px 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: #fff8ec;
+  border: 1px solid #ffe6c2;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #8a5a12;
 }
 </style>
