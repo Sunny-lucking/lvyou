@@ -1,0 +1,29 @@
+{
+  "name": "peigexing",
+  "version": "1.0.0",
+  "private": true,
+  "description": "培歌行 · 行天下 —— 小红书风格的旅游攻略社区，含 AI 旅行助手与高德地图路线",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "npm --workspace server run dev",
+    "dev:web": "npm --workspace web run dev",
+    "build": "npm --workspace web run build",
+    "start": "npm --workspace server run start",
+    "seed": "npm --workspace server run seed",
+    "seed:force": "npm --workspace server run seed:force",
+    "smoke": "node scripts/smoke.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "mail:test": "node scripts/mail-test.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "puppeteer-core": "^24.43.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

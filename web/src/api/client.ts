@@ -1,0 +1,279 @@
+import type {
+  AppConfig,
+  AuthUser,
+  Guide,
+  GuideSummary,
+  PlaceItem,
+  RouteResult,
+  TravelMode,
+  Stop,
+  UserCard,
+  UserProfile,
+  ConversationSummary,
+  Message,
+} from '@/types';
+
+const BASE = import.meta.env.VITE_API_BASE || '';
+const TOKEN_KEY = 'lvx_token';
+
+export function getStoredToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredToken(token: string) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function authHeader(): Record<string, string> {
+  const token = getStoredToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    ...authHeader(),
+    ...(init.headers as Record<string, string>),
+  };
+  if (init.body && !(init.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(`${BASE}${path}`, { ...init, headers });
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { error: text };
+  }
+  if (!res.ok) {
+    const err = new Error(data?.error || `请求失败（${res.status}）`) as Error & {
+      status?: number;
+      code?: string;
+    };
+    err.status = res.status;
+    err.code = data?.code;
+    throw err;
+  }
+  return data as T;
+}
+
+function qs(params: Record<string, string | undefined>) {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v) sp.set(k, v);
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+export const api = {
+  config: () => request<AppConfig>('/api/config'),
+
+  guides: (
+    params: {
+      q?: string;
+      tag?: string;
+      city?: string;
+      author?: string;
+      sort?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) =>
+    request<{
+      total: number;
+      items: GuideSummary[];
+      hasMore: boolean;
+      offset: number;
+      limit: number;
+    }>(`/api/guides${qs(params)}`),
+
+  guide: (id: string) => request<Guide>(`/api/guides/${id}`),
+
+  createGuide: (payload: Record<string, unknown>) =>
+    request<Guide>('/api/guides', { method: 'POST', body: JSON.stringify(payload) }),
+
+  like: (id: string, liked: boolean) =>
+    request<{ stats: { likes: number } }>(`/api/guides/${id}/like`, {
+      method: 'POST',
+      body: JSON.stringify({ liked }),
+    }),
+
+  removeGuide: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/api/guides/${id}`, { method: 'DELETE' }),
+
+  favorite: (id: string, on: boolean) =>
+    request<{ favorites: string[] }>(`/api/guides/${id}/favorite`, {
+      method: 'POST',
+      body: JSON.stringify({ on }),
+    }),
+
+  /* ---------------- 用户 / 关注 ---------------- */
+  userProfile: (id: string) => request<{ user: UserProfile }>(`/api/users/${id}`),
+
+  followUser: (id: string, on: boolean) =>
+    request<{ isFollowing: boolean; followers: number; following: number }>(
+      `/api/users/${id}/follow`,
+      { method: 'POST', body: JSON.stringify({ on }) },
+    ),
+
+  followers: (id: string) =>
+    request<{ total: number; items: UserCard[] }>(`/api/users/${id}/followers`),
+
+  following: (id: string) =>
+    request<{ total: number; items: UserCard[] }>(`/api/users/${id}/following`),
+
+  /* ---------------- 私信 ---------------- */
+  conversations: () =>
+    request<{ total: number; items: ConversationSummary[]; unreadTotal: number }>(
+      '/api/conversations',
+    ),
+
+  startConversation: (userId: string) =>
+    request<{ id: string }>('/api/conversations', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }),
+
+  conversation: (id: string) =>
+    request<{ conversation: { id: string; other: UserCard | null }; messages: Message[] }>(
+      `/api/conversations/${id}`,
+    ),
+
+  sendMessage: (id: string, text: string) =>
+    request<{ message: Message }>(`/api/conversations/${id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+
+  unreadMessages: () => request<{ count: number }>('/api/messages/unread'),
+
+  /* ---------------- 登录 ---------------- */
+  authCode: (email: string) =>
+    request<{ ok: boolean; email: string; ttl: number; devCode?: string; hint?: string }>(
+      '/api/auth/code',
+      { method: 'POST', body: JSON.stringify({ email }) },
+    ),
+
+  authLogin: (email: string, code: string) =>
+    request<{ token: string; user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    }),
+
+  authMe: () => request<{ user: AuthUser | null }>('/api/auth/me'),
+
+  authLogout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  updateProfile: (payload: { name?: string; bio?: string; avatar?: string | null }) =>
+    request<{ user: AuthUser }>('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  tags: () =>
+    request<{ tags: { name: string; count: number }[]; cities: { name: string; count: number }[] }>(
+      '/api/tags',
+    ),
+
+  places: (keyword: string, city = '') =>
+    request<{ items: PlaceItem[]; source: string }>(
+      `/api/places${qs({ keyword, city })}`,
+    ),
+
+  route: (payload: {
+    mode?: TravelMode;
+    modes?: TravelMode[];
+    stops: Stop[];
+    city?: string;
+  }) => request<RouteResult>('/api/route', { method: 'POST', body: JSON.stringify(payload) }),
+
+  suggestions: () => request<{ items: string[]; mock: boolean }>('/api/ai/suggestions'),
+
+  upload: async (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${BASE}/api/upload`, { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || '上传失败');
+    return data as { url: string; size: number };
+  },
+
+  /** 一次传多张（最多 20 张），返回所有地址 */
+  uploadMany: async (files: File[]) => {
+    const form = new FormData();
+    for (const f of files.slice(0, 20)) form.append('files', f);
+    const res = await fetch(`${BASE}/api/upload`, { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || '上传失败');
+    return data as { urls: string[]; size: number };
+  },
+};
+
+export interface ChatHandlers {
+  onMeta?: (payload: { mock?: boolean; sources?: { id: string; title: string; city: string }[]; fallback?: boolean }) => void;
+  onDelta?: (chunk: string) => void;
+  onDone?: () => void;
+  onError?: (err: Error) => void;
+}
+
+/** 以 SSE 方式请求 AI 回答，逐字回调 */
+export async function streamChat(
+  messages: { role: 'user' | 'assistant'; content: string }[],
+  handlers: ChatHandlers,
+  signal?: AbortSignal,
+) {
+  try {
+    const res = await fetch(`${BASE}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages }),
+      signal,
+    });
+    if (!res.ok || !res.body) throw new Error(`AI 请求失败（${res.status}）`);
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        const lines = block.split('\n');
+        let event = 'message';
+        let data = '';
+        for (const line of lines) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += line.slice(5).trim();
+        }
+        if (!data) continue;
+        let payload: any;
+        try {
+          payload = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        if (event === 'meta') handlers.onMeta?.(payload);
+        else if (event === 'delta') handlers.onDelta?.(payload.delta || '');
+        else if (event === 'done') handlers.onDone?.();
+      }
+    }
+    handlers.onDone?.();
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') return;
+    handlers.onError?.(err as Error);
+  }
+}

@@ -1,0 +1,879 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { api } from '@/api/client';
+import type { GuideSummary, UserProfile } from '@/types';
+import { compactNumber, relativeTime } from '@/lib/mode';
+import { makeAvatar } from '@/lib/image';
+import { auth, logout } from '@/stores/auth';
+import CoverArt from '@/components/CoverArt.vue';
+import AppIcon from '@/components/AppIcon.vue';
+import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import UserAvatar from '@/components/UserAvatar.vue';
+
+const router = useRouter();
+
+const loading = ref(true);
+const allGuides = ref<GuideSummary[]>([]);
+const tab = ref<'mine' | 'fav'>('mine');
+const toast = ref('');
+const confirmLogout = ref(false);
+const confirmDelete = ref<GuideSummary | null>(null);
+const busy = ref(false);
+const myProfile = ref<UserProfile | null>(null);
+
+/* 编辑资料 */
+const editing = ref(false);
+const draftName = ref('');
+const draftBio = ref('');
+const draftAvatar = ref<string | null>(null);
+const savingProfile = ref(false);
+const uploadingAvatar = ref(false);
+const profileError = ref('');
+const avatarInput = ref<HTMLInputElement | null>(null);
+
+function openEdit() {
+  draftName.value = user.value?.name || '';
+  draftBio.value = user.value?.bio || '';
+  draftAvatar.value = user.value?.avatar || null;
+  profileError.value = '';
+  editing.value = true;
+}
+
+function closeEdit() {
+  if (savingProfile.value) return;
+  editing.value = false;
+}
+
+async function onAvatarPick(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+
+  profileError.value = '';
+  uploadingAvatar.value = true;
+  try {
+    const small = await makeAvatar(file);
+    const res = await api.upload(small);
+    draftAvatar.value = res.url;
+  } catch (err) {
+    profileError.value = (err as Error).message;
+  } finally {
+    uploadingAvatar.value = false;
+  }
+}
+
+async function saveProfile() {
+  const name = draftName.value.trim();
+  if (!name) {
+    profileError.value = '昵称不能为空';
+    return;
+  }
+  profileError.value = '';
+  savingProfile.value = true;
+  try {
+    const res = await api.updateProfile({
+      name,
+      bio: draftBio.value.trim(),
+      avatar: draftAvatar.value,
+    });
+    if (auth.user) Object.assign(auth.user, res.user);
+    editing.value = false;
+    showToast('资料已更新');
+    load();
+  } catch (err) {
+    profileError.value = (err as Error).message;
+  } finally {
+    savingProfile.value = false;
+  }
+}
+
+const user = computed(() => auth.user);
+const myGuides = computed(() =>
+  allGuides.value.filter((g) => g.author?.id === user.value?.id),
+);
+
+const favorites = computed(() => {
+  const ids = user.value?.favorites || [];
+  return ids
+    .map((id) => allGuides.value.find((g) => g.id === id))
+    .filter((g): g is GuideSummary => Boolean(g));
+});
+
+const totalLikes = computed(() =>
+  myGuides.value.reduce((sum, g) => sum + (g.stats?.likes || 0), 0),
+);
+
+const list = computed(() => (tab.value === 'mine' ? myGuides.value : favorites.value));
+
+function showToast(msg: string) {
+  toast.value = msg;
+  window.setTimeout(() => {
+    if (toast.value === msg) toast.value = '';
+  }, 1600);
+}
+
+async function load() {
+  loading.value = true;
+  try {
+    const res = await api.guides({ sort: 'new' });
+    allGuides.value = res.items;
+    if (user.value) {
+      myProfile.value = (await api.userProfile(user.value.id)).user;
+    }
+  } catch {
+    allGuides.value = [];
+  }
+  loading.value = false;
+}
+
+async function removeMine(g: GuideSummary) {
+  confirmDelete.value = g;
+}
+
+async function doRemove() {
+  const g = confirmDelete.value;
+  if (!g) return;
+  busy.value = true;
+  try {
+    await api.removeGuide(g.id);
+    allGuides.value = allGuides.value.filter((x) => x.id !== g.id);
+    showToast('已删除');
+  } catch (err) {
+    showToast((err as Error).message);
+  } finally {
+    busy.value = false;
+    confirmDelete.value = null;
+  }
+}
+
+async function unfavorite(g: GuideSummary) {
+  try {
+    const res = await api.favorite(g.id, false);
+    if (auth.user) auth.user.favorites = res.favorites;
+    showToast('已取消收藏');
+  } catch (err) {
+    showToast((err as Error).message);
+  }
+}
+
+async function doLogout() {
+  busy.value = true;
+  await logout();
+  busy.value = false;
+  confirmLogout.value = false;
+  router.replace('/');
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <div class="page me">
+    <div class="container narrow">
+      <header class="me-head">
+        <RouterLink :to="user ? `/user/${user.id}` : '/login'" class="avatar-link">
+          <UserAvatar
+            :name="user?.name"
+            :color="user?.avatarColor || '#ff2b4e'"
+            :src="user?.avatar"
+            :size="62"
+          />
+        </RouterLink>
+        <div class="me-info">
+          <h1>{{ user?.name || '未登录' }}</h1>
+          <p>{{ user?.bio || user?.email || '请先登录' }}</p>
+          <p v-if="user?.bio" class="email">{{ user?.email }}</p>
+        </div>
+        <div class="head-actions">
+          <button class="ghost-btn" type="button" @click="openEdit">
+            <AppIcon name="user" :size="14" />
+            编辑
+          </button>
+          <button class="ghost-btn" type="button" @click="confirmLogout = true">
+            <AppIcon name="back" :size="14" />
+            退出
+          </button>
+        </div>
+      </header>
+
+      <div class="stats">
+        <div class="stat">
+          <b>{{ myGuides.length }}</b>
+          <span>发布</span>
+        </div>
+        <div class="stat">
+          <b>{{ compactNumber(totalLikes) }}</b>
+          <span>获赞</span>
+        </div>
+        <RouterLink :to="user ? `/user/${user.id}?tab=followers` : '/login'" class="stat link">
+          <b>{{ compactNumber(myProfile?.stats.followers ?? 0) }}</b>
+          <span>粉丝</span>
+        </RouterLink>
+        <RouterLink :to="user ? `/user/${user.id}?tab=following` : '/login'" class="stat link">
+          <b>{{ compactNumber(myProfile?.stats.following ?? 0) }}</b>
+          <span>关注</span>
+        </RouterLink>
+      </div>
+
+      <div class="tabs">
+        <button class="tab" :class="{ on: tab === 'mine' }" type="button" @click="tab = 'mine'">
+          我的攻略
+        </button>
+        <button class="tab" :class="{ on: tab === 'fav' }" type="button" @click="tab = 'fav'">
+          收藏<span v-if="favorites.length" class="count">{{ favorites.length }}</span>
+        </button>
+      </div>
+
+      <div v-if="loading" class="skeletons">
+        <div v-for="i in 3" :key="i" class="skeleton row-skeleton" />
+      </div>
+
+      <div v-else-if="!list.length" class="empty">
+        <p class="emoji">{{ tab === 'mine' ? '📝' : '🔖' }}</p>
+        <h3>{{ tab === 'mine' ? '还没有发布过攻略' : '还没有收藏' }}</h3>
+        <p class="muted tiny">
+          {{
+            tab === 'mine'
+              ? '把你走过的路写下来，别人照着就能走。'
+              : '在攻略详情页点「收藏」，就会出现在这里。'
+          }}
+        </p>
+        <RouterLink v-if="tab === 'mine'" to="/publish" class="btn btn-primary btn-sm">
+          <AppIcon name="plus" :size="14" /> 发布第一篇
+        </RouterLink>
+        <RouterLink v-else to="/" class="btn btn-primary btn-sm">去逛逛</RouterLink>
+      </div>
+
+      <div v-else class="rows">
+        <RouterLink v-for="g in list" :key="g.id" :to="`/guide/${g.id}`" class="row">
+          <span class="thumb">
+            <img v-if="g.cover" :src="g.cover" :alt="g.title" loading="lazy" />
+            <CoverArt v-else :seed="g.id" :scene="g.scene" :ratio="1" />
+          </span>
+
+          <span class="row-body">
+            <span class="row-title">{{ g.title }}</span>
+            <span class="row-meta">
+              {{ g.city }} · {{ relativeTime(g.createdAt) }} · {{ compactNumber(g.stats.likes) }} 赞
+            </span>
+          </span>
+
+          <button
+            v-if="tab === 'mine'"
+            class="row-action"
+            type="button"
+            aria-label="删除"
+            @click.prevent="removeMine(g)"
+          >
+            <AppIcon name="trash" :size="16" />
+          </button>
+          <button
+            v-else
+            class="row-action"
+            type="button"
+            aria-label="取消收藏"
+            @click.prevent="unfavorite(g)"
+          >
+            <AppIcon name="bookmark" :size="16" />
+          </button>
+        </RouterLink>
+      </div>
+
+      <section class="about">
+        <h2>关于这个演示</h2>
+        <ul>
+          <li>邮箱验证码登录：没有接邮件服务，验证码会直接显示在登录页。</li>
+          <li>发布、收藏都要求登录；登录状态保存在浏览器，有效期 30 天。</li>
+          <li>路线来自高德（真实距离与耗时），底图需要「Web端(JS API)」类型的 Key。</li>
+          <li>AI 助手默认使用内置 Mock 回答，填了 <code>AI_API_KEY</code> 会切换到真实模型。</li>
+        </ul>
+      </section>
+
+      <Transition name="toast">
+        <div v-if="toast" class="toast">{{ toast }}</div>
+      </Transition>
+
+      <!-- 编辑资料 -->
+      <Transition name="sheet">
+        <div v-if="editing" class="mask" @click.self="closeEdit">
+          <div class="edit-sheet">
+            <p class="sheet-title">编辑资料</p>
+
+            <div class="avatar-row">
+              <button
+                class="avatar-pick"
+                type="button"
+                :disabled="uploadingAvatar"
+                @click="avatarInput?.click()"
+              >
+                <UserAvatar
+                  :name="draftName"
+                  :color="user?.avatarColor || '#ff2b4e'"
+                  :src="draftAvatar"
+                  :size="76"
+                />
+                <span class="avatar-badge">
+                  <AppIcon name="camera" :size="13" />
+                </span>
+              </button>
+              <div class="avatar-hint">
+                <strong>{{ uploadingAvatar ? '上传中…' : '头像' }}</strong>
+                <span>点左侧换一张，会自动裁成正方形</span>
+                <button v-if="draftAvatar" class="link" type="button" @click="draftAvatar = null">
+                  恢复默认
+                </button>
+              </div>
+              <input ref="avatarInput" type="file" accept="image/*" hidden @change="onAvatarPick" />
+            </div>
+
+            <label class="field">
+              <span>昵称</span>
+              <input v-model="draftName" type="text" maxlength="16" placeholder="1-16 个字" />
+            </label>
+
+            <label class="field">
+              <span>简介</span>
+              <input v-model="draftBio" type="text" maxlength="60" placeholder="一句话介绍自己（可选）" />
+            </label>
+
+            <p class="account">登录邮箱：{{ user?.email }}（不可修改）</p>
+            <p v-if="profileError" class="err">{{ profileError }}</p>
+
+            <div class="sheet-actions">
+              <button class="btn-cancel" type="button" @click="closeEdit">取消</button>
+              <button
+                class="btn-save"
+                type="button"
+                :disabled="savingProfile || !draftName.trim()"
+                @click="saveProfile"
+              >
+                {{ savingProfile ? '保存中…' : '保存' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+
+      <ConfirmDialog
+        :open="confirmLogout"
+        title="退出登录"
+        message="退出后需要重新用邮箱验证码登录，收藏和发布的内容不会丢。"
+        confirm-text="退出登录"
+        @cancel="confirmLogout = false"
+        @confirm="doLogout"
+      />
+
+      <ConfirmDialog
+        :open="Boolean(confirmDelete)"
+        title="删除这篇攻略"
+        :message="confirmDelete ? `《${confirmDelete.title}》删除后无法恢复，图片也会一起删掉。` : ''"
+        confirm-text="删除"
+        danger
+        @cancel="confirmDelete = null"
+        @confirm="doRemove"
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.narrow {
+  max-width: 720px;
+}
+
+.me-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 22px 0 16px;
+}
+
+.me-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.me-info h1 {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.me-info p {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.me-info .email {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  opacity: 0.8;
+}
+
+.head-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.ghost-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 12px 8px;
+  border-radius: 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0;
+  border-radius: 10px;
+}
+
+.stat.link:active {
+  background: #fff;
+}
+
+.stat b {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.stat span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.count {
+  margin-left: 3px;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.avatar-link {
+  display: inline-flex;
+  flex: none;
+}
+
+.tabs {
+  display: flex;
+  gap: 20px;
+  margin: 22px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tab {
+  position: relative;
+  padding: 0 2px 10px;
+  font-size: 14.5px;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.tab.on {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.tab.on::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -1px;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--brand);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.row:active {
+  background: var(--bg-2);
+}
+
+.thumb {
+  width: 68px;
+  height: 68px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex: none;
+  background: var(--bg-3);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.row-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.row-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.row-action {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+}
+
+.row-action:hover {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 50px 0 40px;
+  text-align: center;
+}
+
+.emoji {
+  font-size: 34px;
+}
+
+.empty h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 0;
+}
+
+.row-skeleton {
+  height: 68px;
+  border-radius: 10px;
+}
+
+.about {
+  margin-top: 30px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.about h2 {
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.about ul {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.about li {
+  position: relative;
+  padding-left: 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-3);
+}
+
+.about li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.75em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--brand);
+  opacity: 0.5;
+}
+
+.about code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-3);
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tab-h) + 24px);
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(24, 24, 28, 0.9);
+  color: #fff;
+  font-size: 12.5px;
+  z-index: 90;
+}
+
+@media (min-width: 641px) {
+  .me {
+    padding-bottom: 60px;
+  }
+
+  .toast {
+    bottom: 40px;
+  }
+}
+
+/* ---------- 编辑资料弹层 ---------- */
+.mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(15, 15, 20, 0.42);
+  backdrop-filter: blur(2px);
+}
+
+.edit-sheet {
+  width: 100%;
+  max-width: 460px;
+  padding: 20px 18px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 18px 18px 0 0;
+  background: #fff;
+  box-shadow: 0 -8px 32px rgba(20, 20, 30, 0.18);
+}
+
+.sheet-title {
+  margin-bottom: 18px;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.avatar-pick {
+  position: relative;
+  padding: 0;
+  border-radius: 50%;
+  line-height: 0;
+}
+
+.avatar-pick:disabled {
+  opacity: 0.7;
+}
+
+.avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  border: 2px solid #fff;
+}
+
+.avatar-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.avatar-hint strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.link {
+  align-self: flex-start;
+  padding: 0;
+  font-size: 12px;
+  color: var(--brand);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 14px;
+}
+
+.field > span {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.field input {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.field input:focus {
+  border-color: #ffb7c4;
+  box-shadow: 0 0 0 3px rgba(255, 43, 78, 0.08);
+}
+
+.account {
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.err {
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--brand);
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.btn-cancel,
+.btn-save {
+  flex: 1;
+  height: 46px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.btn-cancel {
+  background: var(--bg-3);
+  color: var(--ink-2);
+}
+
+.btn-save {
+  background: var(--brand);
+  color: #fff;
+}
+
+.btn-save:disabled {
+  opacity: 0.55;
+}
+
+.sheet-enter-active,
+.sheet-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.sheet-enter-active .edit-sheet,
+.sheet-leave-active .edit-sheet {
+  transition: transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.sheet-enter-from,
+.sheet-leave-to {
+  opacity: 0;
+}
+
+.sheet-enter-from .edit-sheet,
+.sheet-leave-to .edit-sheet {
+  transform: translateY(100%);
+}
+
+@media (min-width: 641px) {
+  .mask {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .edit-sheet {
+    border-radius: 18px;
+    padding-bottom: 20px;
+  }
+
+  .sheet-enter-from .edit-sheet,
+  .sheet-leave-to .edit-sheet {
+    transform: scale(0.96);
+  }
+}
+</style>

@@ -1,0 +1,29 @@
+# 依赖与构建产物
+node_modules/
+dist/
+.npm-cache/
+*.log
+npm-debug.log*
+
+# 环境变量（含高德 Key、邮箱授权码，绝对不要提交）
+.env
+.env.local
+.env.*.local
+
+# 运行时数据：本地数据库（含账号/会话）、上传的图片
+server/data/db.json
+server/data/db.json.tmp
+server/uploads/*
+!server/uploads/.gitkeep
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# 测试临时产物
+shots/.*.png
+shots/.*.jpg
+scripts/.smtp-inbox.txt

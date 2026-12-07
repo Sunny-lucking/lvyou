@@ -1,0 +1,245 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+import { auth } from '@/stores/auth';
+import AppIcon from './AppIcon.vue';
+import UserAvatar from './UserAvatar.vue';
+
+const route = useRoute();
+
+const navs = [
+  { name: 'home', label: '发现', to: '/' },
+  { name: 'chat', label: 'AI 助手', to: '/chat' },
+];
+
+const isActive = (name: string) =>
+  name === 'home' ? route.name === 'home' : route.name === name;
+
+const isPublish = computed(() => route.name === 'publish');
+const initial = computed(() => (auth.user?.name || '').slice(0, 1));
+</script>
+
+<template>
+  <header class="header">
+    <div class="container inner">
+      <RouterLink to="/" class="logo" aria-label="培歌行首页">
+        <span class="mark">行</span>
+        <span class="word">培歌行</span>
+      </RouterLink>
+
+      <nav class="nav" aria-label="主导航">
+        <RouterLink
+          v-for="n in navs"
+          :key="n.name"
+          :to="n.to"
+          class="nav-item"
+          :class="{ active: isActive(n.name) }"
+        >
+          <AppIcon v-if="n.name === 'chat'" name="sparkles" :size="15" />
+          {{ n.label }}
+        </RouterLink>
+      </nav>
+
+      <div class="actions">
+        <RouterLink to="/publish" class="btn btn-primary btn-sm publish-btn" :class="{ 'is-here': isPublish }">
+          <AppIcon name="plus" :size="15" />
+          <span>发布攻略</span>
+        </RouterLink>
+
+        <RouterLink v-if="!auth.user" to="/login" class="login-link">登录</RouterLink>
+
+        <RouterLink to="/me" class="avatar-btn" :title="auth.user?.email || '登录'">
+          <UserAvatar
+            v-if="auth.user"
+            :name="auth.user.name"
+            :color="auth.user.avatarColor"
+            :src="auth.user.avatar"
+            :size="34"
+          />
+          <AppIcon v-else name="user" :size="16" />
+        </RouterLink>
+      </div>
+    </div>
+  </header>
+</template>
+
+<style scoped>
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  height: var(--header-h);
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: saturate(180%) blur(14px);
+  border-bottom: 1px solid var(--line);
+}
+
+.inner {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 12px rgba(255, 43, 78, 0.28);
+}
+
+.word {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-2);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.nav-item:hover {
+  background: var(--bg-3);
+  color: var(--ink);
+}
+
+.nav-item.active {
+  color: var(--brand);
+  background: var(--brand-soft);
+  font-weight: 600;
+}
+
+.actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.avatar-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--bg-3);
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  transition: background 0.15s ease;
+  overflow: hidden;
+}
+
+.avatar-initial {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.login-link {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  padding: 0 4px;
+}
+
+.login-link:hover {
+  color: var(--brand);
+}
+
+.avatar-btn:hover {
+  background: #ececf1;
+}
+
+@media (max-width: 640px) {
+  .header {
+    background: rgba(255, 255, 255, 0.94);
+  }
+
+  /* 底部 Tab 栏已经承担导航，顶栏只留 Logo 和头像；发布交给右下角悬浮按钮 */
+  .nav {
+    display: none;
+  }
+
+  .publish-btn {
+    display: none;
+  }
+
+  .inner {
+    gap: 8px;
+  }
+
+  .mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    font-size: 15px;
+  }
+
+  .word {
+    font-size: 16px;
+  }
+
+  .actions {
+    gap: 8px;
+  }
+
+  .avatar-btn {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media (max-width: 560px) {
+  .inner {
+    gap: 10px;
+  }
+
+  .word {
+    display: none;
+  }
+
+  .nav-item {
+    padding: 0 9px;
+    font-size: 13px;
+  }
+
+  .publish-btn span {
+    display: none;
+  }
+
+  .publish-btn {
+    width: 34px;
+    padding: 0;
+  }
+}
+</style>

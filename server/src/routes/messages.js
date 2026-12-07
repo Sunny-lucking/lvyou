@@ -1,0 +1,182 @@
+import { Router } from 'express';
+import { mutate, readDb, newId } from '../db.js';
+import { requireAuth } from '../lib/auth.js';
+import { findUser, publicCard } from '../lib/users.js';
+
+export const messagesApi = Router();
+
+const MAX_MESSAGES = 300;
+const MAX_TEXT = 500;
+
+function convOf(db, id) {
+  return (db.conversations || []).find((c) => c.id === id) || null;
+}
+
+function isMember(conv, userId) {
+  return Boolean(conv && Array.isArray(conv.members) && conv.members.includes(userId));
+}
+
+function otherOf(conv, meId) {
+  return (conv.members || []).find((id) => id !== meId) || null;
+}
+
+function lastMessageOf(conv) {
+  const list = conv.messages || [];
+  return list.length ? list[list.length - 1] : null;
+}
+
+function unreadOf(conv, meId) {
+  return (conv.messages || []).filter(
+    (m) => m.senderId !== meId && !(m.readBy || []).includes(meId),
+  ).length;
+}
+
+/** 列表用的会话摘要 */
+function summaryOf(db, conv, me) {
+  const other = findUser(db, otherOf(conv, me.id));
+  const last = lastMessageOf(conv);
+  return {
+    id: conv.id,
+    other: other ? publicCard(other, me) : null,
+    lastText: last?.text || '',
+    lastSenderId: last?.senderId || null,
+    lastAt: last?.createdAt || conv.createdAt,
+    unread: unreadOf(conv, me.id),
+  };
+}
+
+function messageDto(m, meId) {
+  return {
+    id: m.id,
+    text: m.text,
+    senderId: m.senderId,
+    mine: m.senderId === meId,
+    createdAt: m.createdAt,
+  };
+}
+
+/** 我的会话列表 */
+messagesApi.get('/conversations', requireAuth, (req, res) => {
+  const db = readDb();
+  const items = (db.conversations || [])
+    .filter((c) => isMember(c, req.user.id))
+    .map((c) => summaryOf(db, c, req.user))
+    .sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt));
+
+  res.json({
+    total: items.length,
+    items,
+    unreadTotal: items.reduce((sum, c) => sum + c.unread, 0),
+  });
+});
+
+/** 和某人开始（或继续）私信，返回会话 id */
+messagesApi.post('/conversations', requireAuth, (req, res) => {
+  const targetId = String(req.body?.userId || '');
+  if (!targetId) return res.status(400).json({ error: '缺少 userId' });
+  if (targetId === req.user.id) return res.status(400).json({ error: '不能给自己发私信' });
+
+  const result = mutate((db) => {
+    const target = findUser(db, targetId);
+    if (!target) return null;
+
+    const existing = (db.conversations || []).find(
+      (c) =>
+        c.members.length === 2 &&
+        c.members.includes(req.user.id) &&
+        c.members.includes(targetId),
+    );
+    if (existing) {
+      // 进来就算已读
+      for (const m of existing.messages || []) {
+        if (m.senderId === targetId) {
+          m.readBy ||= [];
+          if (!m.readBy.includes(req.user.id)) m.readBy.push(req.user.id);
+        }
+      }
+      return existing;
+    }
+
+    const conv = {
+      id: newId('c'),
+      members: [req.user.id, targetId],
+      messages: [],
+      createdAt: new Date().toISOString(),
+    };
+    db.conversations.push(conv);
+    return conv;
+  });
+
+  if (!result) return res.status(404).json({ error: '用户不存在' });
+  res.status(201).json({ id: result.id });
+});
+
+/** 会话详情 + 消息（同时标记已读） */
+messagesApi.get('/conversations/:id', requireAuth, (req, res) => {
+  const db = readDb();
+  const conv = convOf(db, req.params.id);
+  if (!isMember(conv, req.user.id)) return res.status(404).json({ error: '会话不存在' });
+
+  const me = req.user;
+  const other = findUser(db, otherOf(conv, me.id));
+  const messages = (conv.messages || []).map((m) => messageDto(m, me.id));
+
+  // 标记已读
+  mutate((d) => {
+    const c = d.conversations.find((x) => x.id === req.params.id);
+    if (!c) return;
+    for (const m of c.messages || []) {
+      if (m.senderId !== me.id) {
+        m.readBy ||= [];
+        if (!m.readBy.includes(me.id)) m.readBy.push(me.id);
+      }
+    }
+  });
+
+  res.json({
+    conversation: {
+      id: conv.id,
+      other: other ? publicCard(other, me) : null,
+    },
+    messages,
+  });
+});
+
+/** 发消息 */
+messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
+  const text = String(req.body?.text || '').trim();
+  if (!text) return res.status(400).json({ error: '消息不能为空' });
+  if (text.length > MAX_TEXT) return res.status(400).json({ error: `消息最多 ${MAX_TEXT} 字` });
+
+  const result = mutate((db) => {
+    const conv = convOf(db, req.params.id);
+    if (!isMember(conv, req.user.id)) return null;
+
+    const message = {
+      id: newId('m'),
+      senderId: req.user.id,
+      text,
+      createdAt: new Date().toISOString(),
+      readBy: [req.user.id],
+    };
+
+    conv.messages ||= [];
+    conv.messages.push(message);
+    if (conv.messages.length > MAX_MESSAGES) {
+      conv.messages = conv.messages.slice(-MAX_MESSAGES);
+    }
+    return message;
+  });
+
+  if (!result) return res.status(404).json({ error: '会话不存在' });
+  res.status(201).json({ message: messageDto(result, req.user.id) });
+});
+
+/** 全部未读数（给底部 Tab 红点用） */
+messagesApi.get('/messages/unread', requireAuth, (req, res) => {
+  const db = readDb();
+  const count = (db.conversations || [])
+    .filter((c) => isMember(c, req.user.id))
+    .reduce((sum, c) => sum + unreadOf(c, req.user.id), 0);
+  res.json({ count });
+});
