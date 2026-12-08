@@ -68,6 +68,32 @@ export interface ConversationSummary {
   unread: number;
 }
 
+export interface ChatSource {
+  id: string;
+  title: string;
+  city: string;
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  sources?: ChatSource[];
+  thinking?: string;
+}
+
+export interface ChatSummary {
+  id: string;
+  title: string;
+  count: number;
+  preview: string;
+  updatedAt: string;
+}
+
+export interface ChatRecord extends ChatSummary {
+  messages: ChatMessage[];
+  createdAt?: string;
+}
+
 export interface GuideSummary {
   id: string;
   title: string;

@@ -1,8 +1,22 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { api, streamChat } from '@/api/client';
 import { renderMarkdown } from '@/lib/markdown';
+import type { ChatMessage, ChatSummary } from '@/types';
+import { auth } from '@/stores/auth';
+import {
+  createConversation,
+  deleteConversation,
+  isServerBacked,
+  listConversations,
+  loadConversation,
+  migrateLocalToServer,
+  renameConversation,
+  saveConversation,
+} from '@/stores/chat';
 import AppIcon from '@/components/AppIcon.vue';
+import ConfirmDialog from '@/components/ConfirmDialog.vue';
 
 interface Source {
   id: string;
@@ -18,6 +32,10 @@ interface Msg {
   thinking?: string;
 }
 
+const ACTIVE_KEY = 'lvx_ai_active';
+
+const router = useRouter();
+
 const msgs = ref<Msg[]>([]);
 const draft = ref('');
 const streaming = ref(false);
@@ -28,6 +46,134 @@ const scroller = ref<HTMLDivElement | null>(null);
 const inputEl = ref<HTMLTextAreaElement | null>(null);
 let controller: AbortController | null = null;
 
+/* ---------------- 会话记录 ---------------- */
+const convId = ref<string>('');
+const convs = ref<ChatSummary[]>([]);
+const historyOpen = ref(false);
+const loadingConv = ref(false);
+const renamingId = ref('');
+const renameDraft = ref('');
+const confirmDelete = ref<ChatSummary | null>(null);
+const toast = ref('');
+
+const synced = computed(() => isServerBacked());
+const currentTitle = computed(
+  () => convs.value.find((c) => c.id === convId.value)?.title || '新对话',
+);
+
+function showToast(msg: string) {
+  toast.value = msg;
+  window.setTimeout(() => {
+    if (toast.value === msg) toast.value = '';
+  }, 1800);
+}
+
+function formatTime(iso: string) {
+  const d = new Date(iso);
+  const diff = Date.now() - d.getTime();
+  if (diff < 60_000) return '刚刚';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+/** 把页面上的消息转成可存储的结构（去掉 streaming 之类的临时字段） */
+function persistable(): ChatMessage[] {
+  return msgs.value
+    .filter((m) => m.content.trim())
+    .map((m) => ({
+      role: m.role,
+      content: m.content,
+      ...(m.sources?.length ? { sources: m.sources } : {}),
+      ...(m.thinking ? { thinking: m.thinking } : {}),
+    }));
+}
+
+async function refreshList() {
+  try {
+    convs.value = await listConversations();
+  } catch {
+    convs.value = [];
+  }
+}
+
+async function persist() {
+  if (!convId.value) return;
+  const payload = persistable();
+  if (!payload.length) return;
+  await saveConversation(convId.value, payload);
+  localStorage.setItem(ACTIVE_KEY, convId.value);
+  await refreshList();
+}
+
+async function openConversation(id: string) {
+  if (streaming.value) stop();
+  historyOpen.value = false;
+  loadingConv.value = true;
+  try {
+    const conv = await loadConversation(id);
+    if (!conv) {
+      showToast('这条对话已经不存在了');
+      await refreshList();
+      return;
+    }
+    convId.value = conv.id;
+    msgs.value = (conv.messages || []).map((m) => ({ ...m }));
+    localStorage.setItem(ACTIVE_KEY, conv.id);
+    fallbackNote.value = '';
+    await scrollToBottom();
+  } finally {
+    loadingConv.value = false;
+  }
+}
+
+async function newConversation() {
+  if (streaming.value) stop();
+  await persist();
+  convId.value = '';
+  msgs.value = [];
+  fallbackNote.value = '';
+  localStorage.removeItem(ACTIVE_KEY);
+  historyOpen.value = false;
+  draft.value = '';
+  await nextTick();
+  inputEl.value?.focus();
+}
+
+async function removeConversation(c: ChatSummary) {
+  confirmDelete.value = c;
+}
+
+async function doRemove() {
+  const c = confirmDelete.value;
+  if (!c) return;
+  await deleteConversation(c.id);
+  confirmDelete.value = null;
+  if (c.id === convId.value) {
+    convId.value = '';
+    msgs.value = [];
+    localStorage.removeItem(ACTIVE_KEY);
+  }
+  await refreshList();
+  showToast('已删除');
+}
+
+function startRename(c: ChatSummary) {
+  renamingId.value = c.id;
+  renameDraft.value = c.title;
+}
+
+async function commitRename() {
+  const id = renamingId.value;
+  const title = renameDraft.value.trim();
+  renamingId.value = '';
+  if (!id || !title) return;
+  await renameConversation(id, title);
+  await refreshList();
+}
+
+/* ---------------- 聊天 ---------------- */
 async function scrollToBottom() {
   await nextTick();
   const el = scroller.value;
@@ -42,8 +188,21 @@ async function send(text?: string) {
   draft.value = '';
   if (inputEl.value) inputEl.value.style.height = 'auto';
 
+  // 第一次提问时才真正建会话，避免点进来就产生空记录
+  if (!convId.value) {
+    try {
+      const conv = await createConversation([]);
+      convId.value = conv.id;
+      localStorage.setItem(ACTIVE_KEY, conv.id);
+    } catch {
+      showToast('保存对话失败，本次聊天不会被记录');
+    }
+  }
+
   msgs.value.push({ role: 'user', content });
-  const history = msgs.value.map((m) => ({ role: m.role, content: m.content }));
+  const history = msgs.value
+    .filter((m) => m.content.trim())
+    .map((m) => ({ role: m.role, content: m.content }));
   msgs.value.push({ role: 'assistant', content: '', streaming: true, sources: [] });
   const idx = msgs.value.length - 1;
 
@@ -85,6 +244,7 @@ async function send(text?: string) {
   streaming.value = false;
   controller = null;
   scrollToBottom();
+  await persist();
 }
 
 function stop() {
@@ -92,6 +252,7 @@ function stop() {
   streaming.value = false;
   const last = msgs.value[msgs.value.length - 1];
   if (last?.streaming) last.streaming = false;
+  persist();
 }
 
 function onInput() {
@@ -101,10 +262,23 @@ function onInput() {
   el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
 }
 
-function reset() {
-  if (streaming.value) stop();
-  msgs.value = [];
+async function reset() {
+  await newConversation();
 }
+
+/* ---------------- 登录后把本地记录搬到服务端 ---------------- */
+// 页面挂载时 auth 往往已经就绪（main.ts 里 initAuth 先于 mount），
+// 所以必须 immediate，否则这个 watch 永远不会触发。
+watch(
+  () => auth.user?.id,
+  async (id) => {
+    if (!id) return;
+    const moved = await migrateLocalToServer(id);
+    if (moved) showToast(`已把 ${moved} 条本地对话同步到账号`);
+    await refreshList();
+  },
+  { immediate: true },
+);
 
 onMounted(async () => {
   try {
@@ -113,6 +287,21 @@ onMounted(async () => {
     isMock.value = res.mock;
   } catch {
     suggestions.value = ['大理 3 天怎么玩？', '成都 city walk 要多久？'];
+  }
+
+  await refreshList();
+
+  // 恢复上次打开的对话
+  const last = localStorage.getItem(ACTIVE_KEY);
+  if (last) {
+    const conv = await loadConversation(last);
+    if (conv) {
+      convId.value = conv.id;
+      msgs.value = (conv.messages || []).map((m) => ({ ...m }));
+      await scrollToBottom();
+    } else {
+      localStorage.removeItem(ACTIVE_KEY);
+    }
   }
 });
 </script>
@@ -123,18 +312,26 @@ onMounted(async () => {
       <!-- 对话主区 -->
       <main class="chat-main">
         <header class="chat-head">
-          <span class="orb"><AppIcon name="sparkles" :size="16" /></span>
+          <button class="history-btn" type="button" aria-label="对话记录" @click="historyOpen = true">
+            <AppIcon name="clock" :size="17" />
+            <i v-if="convs.length" class="h-count">{{ convs.length }}</i>
+          </button>
           <div class="titles">
-            <h1>AI 旅行助手</h1>
-            <p>路线、交通、耗时、花费，一次问清楚</p>
+            <h1>{{ msgs.length ? currentTitle : 'AI 旅行助手' }}</h1>
+            <p>{{ msgs.length ? `${msgs.filter((m) => m.role === 'user').length} 轮对话 · 已自动保存` : '路线、交通、耗时、花费，一次问清楚' }}</p>
           </div>
           <span class="badge" :class="isMock ? 'demo' : 'live'">
             {{ isMock ? 'Mock 回答' : '已接入模型' }}
           </span>
-          <button v-if="msgs.length" class="clear" type="button" title="新对话" @click="reset">
+          <button class="clear" type="button" title="新对话" @click="reset">
             <AppIcon name="plus" :size="15" />
           </button>
         </header>
+
+        <div v-if="loadingConv" class="conv-loading">
+          <i class="spin" aria-hidden="true" />
+          正在打开对话…
+        </div>
 
         <div ref="scroller" class="messages">
           <div v-if="!msgs.length" class="welcome">
@@ -218,6 +415,38 @@ onMounted(async () => {
       <!-- 侧边 -->
       <aside class="chat-side">
         <div class="side-card">
+          <div class="side-head">
+            <h3>对话记录</h3>
+            <button class="mini-new" type="button" @click="newConversation">新对话</button>
+          </div>
+          <p class="tiny muted">
+            {{ synced ? '已登录，记录会同步到账号' : '未登录，记录只存在这台浏览器' }}
+          </p>
+
+          <ul v-if="convs.length" class="side-convs">
+            <li
+              v-for="c in convs.slice(0, 8)"
+              :key="c.id"
+              class="side-conv"
+              :class="{ on: c.id === convId }"
+              @click="openConversation(c.id)"
+            >
+              <span class="sc-title">{{ c.title }}</span>
+              <span class="sc-meta">{{ formatTime(c.updatedAt) }} · {{ c.count }} 条</span>
+            </li>
+          </ul>
+          <p v-else class="tiny muted empty-hint">还没有记录，问一句就会自动保存。</p>
+
+          <button v-if="convs.length > 8" class="see-all" type="button" @click="historyOpen = true">
+            查看全部 {{ convs.length }} 条
+          </button>
+
+          <RouterLink v-if="!synced" :to="`/login?redirect=/chat`" class="sync-tip">
+            登录后记录可跨设备同步 →
+          </RouterLink>
+        </div>
+
+        <div class="side-card">
           <h3>可以这样问</h3>
           <p class="tiny muted">越具体，回答越准</p>
           <ul class="tips">
@@ -225,15 +454,6 @@ onMounted(async () => {
             <li>「重庆晚上看夜景坐什么车？」</li>
             <li>「鼓浪屿一天怎么安排？」</li>
           </ul>
-        </div>
-
-        <div class="side-card">
-          <h3>这个助手怎么工作</h3>
-          <p class="tiny">
-            默认用内置的 Mock 回答（不联网、不花钱），在仓库根目录的
-            <code>.env</code> 里填上 <code>AI_API_KEY</code> 就会自动切到真实模型，
-            前端代码不用改。
-          </p>
         </div>
 
         <div class="side-card accent">
@@ -245,6 +465,92 @@ onMounted(async () => {
         </div>
       </aside>
     </div>
+
+    <!-- 对话记录抽屉 -->
+    <Transition name="drawer">
+      <div v-if="historyOpen" class="drawer-mask" @click.self="historyOpen = false">
+        <div class="drawer">
+          <header class="drawer-head">
+            <h2>对话记录</h2>
+            <button class="drawer-close" type="button" aria-label="关闭" @click="historyOpen = false">
+              <AppIcon name="close" :size="18" />
+            </button>
+          </header>
+
+          <button class="drawer-new" type="button" @click="newConversation">
+            <AppIcon name="plus" :size="15" />
+            新对话
+          </button>
+
+          <p class="drawer-note">
+            {{ synced ? '已登录，记录同步到账号，换设备也能看到' : '未登录，记录只存在这台浏览器；登录后可同步到账号' }}
+          </p>
+
+          <div class="drawer-list">
+            <div
+              v-for="c in convs"
+              :key="c.id"
+              class="drawer-row"
+              :class="{ on: c.id === convId }"
+              @click="openConversation(c.id)"
+            >
+              <div class="dr-body">
+                <template v-if="renamingId === c.id">
+                  <input
+                    v-model="renameDraft"
+                    class="rename-input"
+                    maxlength="40"
+                    @click.stop
+                    @keydown.enter.prevent="commitRename"
+                    @keydown.esc="renamingId = ''"
+                    @blur="commitRename"
+                  />
+                </template>
+                <template v-else>
+                  <span class="dr-title">{{ c.title }}</span>
+                  <span class="dr-meta">{{ formatTime(c.updatedAt) }} · {{ c.count }} 条消息</span>
+                  <span v-if="c.preview" class="dr-preview">{{ c.preview }}</span>
+                </template>
+              </div>
+              <div class="dr-actions">
+                <button
+                  class="dr-btn"
+                  type="button"
+                  title="重命名"
+                  @click.stop="startRename(c)"
+                >
+                  <AppIcon name="edit" :size="14" />
+                </button>
+                <button
+                  class="dr-btn danger"
+                  type="button"
+                  title="删除"
+                  @click.stop="removeConversation(c)"
+                >
+                  <AppIcon name="trash" :size="14" />
+                </button>
+              </div>
+            </div>
+
+            <p v-if="!convs.length" class="drawer-empty">还没有对话记录</p>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <ConfirmDialog
+      :open="Boolean(confirmDelete)"
+      title="删除这条对话"
+      :message="confirmDelete ? `《${confirmDelete.title}》删除后无法恢复。` : ''"
+      confirm-text="删除"
+      danger
+      @cancel="confirmDelete = null"
+      @confirm="doRemove"
+    />
+
+    <Transition name="toast">
+      <div v-if="toast" class="chat-toast">{{ toast }}</div>
+    </Transition>
   </div>
 </template>
 
@@ -280,6 +586,69 @@ onMounted(async () => {
   padding: 13px 16px;
   border-bottom: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.9);
+}
+
+.history-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+.history-btn:hover {
+  background: var(--bg-3);
+  color: var(--ink);
+}
+
+.h-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  border: 1.5px solid #fff;
+}
+
+.conv-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.spin {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 43, 78, 0.2);
+  border-top-color: var(--brand);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .orb {
@@ -765,5 +1134,336 @@ onMounted(async () => {
   font-size: 11.5px;
   line-height: 1.6;
   color: #8a5a12;
+}
+
+/* ---------------- 对话记录：侧栏 ---------------- */
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.side-head h3 {
+  margin: 0;
+}
+
+.mini-new {
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.mini-new:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.side-convs {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.side-conv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.side-conv:hover {
+  background: var(--bg-2);
+}
+
+.side-conv.on {
+  background: #fff2f5;
+}
+
+.sc-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-conv.on .sc-title {
+  color: var(--brand);
+}
+
+.sc-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.empty-hint {
+  margin-top: 10px;
+}
+
+.see-all {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 0;
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+.see-all:hover {
+  background: var(--bg-3);
+  color: var(--ink);
+}
+
+.sync-tip {
+  display: block;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--brand);
+}
+
+/* ---------------- 对话记录：抽屉 ---------------- */
+.drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  background: rgba(15, 15, 20, 0.42);
+  backdrop-filter: blur(2px);
+}
+
+.drawer {
+  width: 100%;
+  max-width: 380px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  box-shadow: 12px 0 40px rgba(20, 20, 30, 0.2);
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 16px 10px;
+}
+
+.drawer-head h2 {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.drawer-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+}
+
+.drawer-close:hover {
+  background: var(--bg-3);
+}
+
+.drawer-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 16px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.drawer-note {
+  margin: 10px 16px 4px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.drawer-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 8px calc(16px + env(safe-area-inset-bottom));
+}
+
+.drawer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.drawer-row:hover {
+  background: var(--bg-2);
+}
+
+.drawer-row.on {
+  background: #fff2f5;
+}
+
+.dr-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dr-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-row.on .dr-title {
+  color: var(--brand);
+}
+
+.dr-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.dr-preview {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.rename-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--brand);
+  outline: none;
+  font-size: 13px;
+}
+
+.dr-actions {
+  display: flex;
+  gap: 2px;
+  flex: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.drawer-row:hover .dr-actions,
+.drawer-row.on .dr-actions {
+  opacity: 1;
+}
+
+.dr-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+}
+
+.dr-btn:hover {
+  background: var(--bg-3);
+  color: var(--ink);
+}
+
+.dr-btn.danger:hover {
+  background: #fff0f3;
+  color: var(--brand);
+}
+
+.drawer-empty {
+  padding: 40px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.drawer-enter-active .drawer,
+.drawer-leave-active .drawer {
+  transition: transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.drawer-enter-from,
+.drawer-leave-to {
+  opacity: 0;
+}
+
+.drawer-enter-from .drawer,
+.drawer-leave-to .drawer {
+  transform: translateX(-100%);
+}
+
+.chat-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tab-h) + 24px);
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(24, 24, 28, 0.9);
+  color: #fff;
+  font-size: 12.5px;
+  z-index: 140;
+  white-space: nowrap;
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+}
+
+@media (max-width: 640px) {
+  .drawer {
+    max-width: 86vw;
+  }
+
+  .dr-actions {
+    opacity: 1;
+  }
+
+  .chat-toast {
+    bottom: calc(var(--tab-h) + 30px);
+  }
 }
 </style>

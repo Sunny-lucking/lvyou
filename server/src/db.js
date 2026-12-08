@@ -6,7 +6,15 @@ export const DATA_DIR = path.join(ROOT, 'server', 'data');
 export const UPLOAD_DIR = path.join(ROOT, 'server', 'uploads');
 export const DB_FILE = path.join(DATA_DIR, 'db.json');
 
-const EMPTY = { version: 1, guides: [], stats: {}, users: [], sessions: {}, conversations: [] };
+const EMPTY = {
+  version: 1,
+  guides: [],
+  stats: {},
+  users: [],
+  sessions: {},
+  conversations: [],
+  aiChats: [],
+};
 
 export function ensureDirs() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -36,6 +44,7 @@ export function readDb() {
   cache.users ||= [];
   cache.sessions ||= {};
   cache.conversations ||= [];
+  cache.aiChats ||= [];
   return cache;
 }
 

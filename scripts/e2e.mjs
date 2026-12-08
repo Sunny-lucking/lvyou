@@ -214,6 +214,28 @@ try {
   check('AI 引用攻略卡片', sources >= 1, `sources=${sources}`);
   await page.screenshot({ path: path.join(SHOTS, 'e2e-chat.png') });
 
+  // 对话记录：自动保存 + 刷新后还在 + 抽屉能打开
+  // 先等流式结束（caret 消失），否则保存还没发生
+  await page
+    .waitForFunction(() => !document.querySelector('.caret'), { timeout: 120000 })
+    .catch(() => undefined);
+  await sleep(1500);
+  const convRows = await count('.side-conv');
+  check('AI 对话自动保存', convRows >= 1, `convs=${convRows}`);
+
+  await page.reload({ waitUntil: 'networkidle2' });
+  await sleep(1600);
+  const restoredMsgs = await count('.msg');
+  check('刷新后对话还在', restoredMsgs >= 2, `msgs=${restoredMsgs}`);
+
+  await page.evaluate(() => document.querySelector('.history-btn')?.click());
+  await sleep(600);
+  const drawerRows = await count('.drawer-row');
+  check('对话记录抽屉', drawerRows >= 1, `rows=${drawerRows}`);
+  await page.screenshot({ path: path.join(SHOTS, 'e2e-chat-drawer.png') });
+  await page.evaluate(() => document.querySelector('.drawer-close')?.click());
+  await sleep(300);
+
   /* ---------------- 发布攻略 ---------------- */
   if (mailOn) {
     console.log('SKIP  发布流程  需要登录，mailEnabled=true 时脚本拿不到验证码');

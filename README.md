@@ -22,6 +22,7 @@
 | 路线卡片 | 地图上标出起终点与途经点；**每一段可以单独指定交通方式**（步行/骑行/公交/驾车），地图按段用不同颜色绘制、在段中点标出「骑行 11 分钟」这类标签；下方按段拆开列出换乘/行驶细节，并汇总总距离与总耗时 |
 | 发布攻略 | 封面/正文/基本信息，**最多上传 20 张图片**（首张自动作为封面，可拖动排序、一键设为封面），按顺序添加地点后逐段选择交通工具并实时预览路线，加标签后发布即出现在首页 |
 | AI 助手 | SSE 流式逐字输出、推荐问题、引用社区攻略卡片；**接入真实模型时会把检索到的攻略作为上下文喂给模型**，让回答基于社区真实路线 |
+| AI 对话记录 | **刷新不丢、支持多个会话**：左侧栏/抽屉切换、重命名、删除；登录后存服务端（跨设备同步），未登录存浏览器本地，登录时自动把本地记录迁到账号 |
 | 我的 | 个人主页：**可改昵称、简介、上传头像**，发布数 / 获赞 / 粉丝 / 关注数（点粉丝、关注可看列表），我的攻略可删除，收藏列表（跟账号走） |
 | 登录 | 邮箱验证码登录（不用密码），配置 SMTP 后真的发邮件；发布和收藏会校验登录态，未登录自动跳登录页 |
 
@@ -201,6 +202,7 @@ lvyouxianmu/
 │  │  │  ├─ mock-route.js# 演示模式下的模拟路线生成
 │  │  │  ├─ ai-mock.js   # Mock 回答生成
 │  │  │  ├─ ai-retrieval.js # 攻略检索：给真实模型提供上下文
+│  │  │  ├─ ai-chats.js   # AI 对话记录（多会话、改名、删除）
 │  │  │  └─ geo.js       # 距离 / 耗时 / 模式元数据
 │  │  └─ routes/         # guides / route-api / ai / upload
 │  ├─ data/db.json       # 运行时数据（已 gitignore）
@@ -210,6 +212,7 @@ lvyouxianmu/
 │     ├─ views/          # 首页 / 详情 / 发布 / AI 对话
 │     ├─ components/     # 卡片、封面插画、路线地图、时间轴…
 │     ├─ api/            # 请求封装 + SSE 客户端
+│     ├─ stores/         # 登录态、未读消息、AI 对话记录（服务端 / 本地双存储）
 │     └─ styles/global.css
 ├─ scripts/smoke.mjs     # 接口冒烟测试
 └─ scripts/e2e.mjs       # 真实浏览器端到端测试 + 截图
@@ -231,6 +234,11 @@ lvyouxianmu/
 | GET | `/api/places?keyword=&city=` | 地点联想搜索 |
 | POST | `/api/ai/chat` | SSE 流式对话（`sources` / `meta` / `thinking` / `delta` / `done` 事件） |
 | GET | `/api/ai/status` | 当前是 Mock 还是真实模型、用的哪个模型 |
+| GET | `/api/ai/conversations` | AI 对话记录列表（需登录） |
+| POST | `/api/ai/conversations` | 新建对话 |
+| GET | `/api/ai/conversations/:id` | 单个对话的完整消息 |
+| PATCH | `/api/ai/conversations/:id` | 改名 / 覆盖消息（流式结束后保存一次） |
+| DELETE | `/api/ai/conversations/:id` | 删除对话 |
 | POST | `/api/upload` | 图片上传：单张用 `file` 字段，多张用 `files` 字段（≤20 张，单张 ≤8MB） |
 | POST | `/api/auth/code` | 发送邮箱验证码（演示模式直接返回 `devCode`） |
 | POST | `/api/auth/login` | `{ email, code }` → `{ token, user }` |

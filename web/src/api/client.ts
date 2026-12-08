@@ -11,6 +11,9 @@ import type {
   UserProfile,
   ConversationSummary,
   Message,
+  ChatSummary,
+  ChatRecord,
+  ChatMessage,
 } from '@/types';
 
 const BASE = import.meta.env.VITE_API_BASE || '';
@@ -156,6 +159,28 @@ export const api = {
     }),
 
   unreadMessages: () => request<{ count: number }>('/api/messages/unread'),
+
+  /* ---------------- AI 对话记录 ---------------- */
+  aiConversations: () =>
+    request<{ total: number; items: ChatSummary[] }>('/api/ai/conversations'),
+
+  aiConversation: (id: string) =>
+    request<{ conversation: ChatRecord }>(`/api/ai/conversations/${id}`),
+
+  createAiConversation: (payload: { title?: string; messages?: ChatMessage[] } = {}) =>
+    request<{ conversation: ChatRecord }>('/api/ai/conversations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAiConversation: (id: string, payload: { title?: string; messages?: ChatMessage[] }) =>
+    request<{ conversation: ChatRecord }>(`/api/ai/conversations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAiConversation: (id: string) =>
+    request<{ ok: boolean }>(`/api/ai/conversations/${id}`, { method: 'DELETE' }),
 
   /* ---------------- 登录 ---------------- */
   authCode: (email: string) =>
