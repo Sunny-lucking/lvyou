@@ -314,7 +314,6 @@ onMounted(async () => {
         <header class="chat-head">
           <button class="history-btn" type="button" aria-label="对话记录" @click="historyOpen = true">
             <AppIcon name="clock" :size="17" />
-            <i v-if="convs.length" class="h-count">{{ convs.length }}</i>
           </button>
           <div class="titles">
             <h1>{{ msgs.length ? currentTitle : 'AI 旅行助手' }}</h1>
@@ -589,7 +588,6 @@ onMounted(async () => {
 }
 
 .history-btn {
-  position: relative;
   width: 34px;
   height: 34px;
   flex: none;
@@ -604,24 +602,6 @@ onMounted(async () => {
 .history-btn:hover {
   background: var(--bg-3);
   color: var(--ink);
-}
-
-.h-count {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--brand);
-  color: #fff;
-  font-size: 9.5px;
-  font-style: normal;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
-  border: 1.5px solid #fff;
 }
 
 .conv-loading {
