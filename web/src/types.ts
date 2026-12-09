@@ -51,9 +51,15 @@ export interface UserProfile extends UserCard {
   stats: { guides: number; likes: number; followers: number; following: number };
 }
 
+export interface AudioClip {
+  url: string;
+  duration: number;
+}
+
 export interface Message {
   id: string;
   text: string;
+  audio?: AudioClip | null;
   senderId: string;
   mine: boolean;
   createdAt: string;
@@ -63,6 +69,7 @@ export interface ConversationSummary {
   id: string;
   other: UserCard | null;
   lastText: string;
+  lastKind?: 'text' | 'voice';
   lastSenderId: string | null;
   lastAt: string;
   unread: number;

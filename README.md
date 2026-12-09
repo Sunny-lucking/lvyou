@@ -18,7 +18,7 @@
 | 发现页 | 双列 / 四列瀑布流卡片、封面自动生成插画、分类标签筛选、搜索、最热/最新排序；**滚动到底自动加载下一页**（每页 12 篇）+ 手机端**下拉刷新** |
 | 攻略详情 | 图文正文（支持 `##` 小标题、列表、加粗）、作者信息与关注按钮、点赞/收藏/分享、相关推荐 |
 | 作者主页 | `/user/:id`：头像昵称简介、攻略数/获赞/粉丝/关注四项统计，**关注 / 取关**、**私信**，攻略、粉丝、关注三个页签 |
-| 私信 | 从作者主页点「私信」开启会话；消息列表显示最后一条与未读数，聊天页气泡对话、4 秒轮询新消息，底部 Tab 带未读红点 |
+| 私信 | 从作者主页点「私信」开启会话；消息列表显示最后一条与未读数，聊天页气泡对话、4 秒轮询新消息，底部 Tab 带未读红点；**支持发语音**（麦克风录制、时长计时、播放进度条、同一时刻只播一条） |
 | 路线卡片 | 地图上标出起终点与途经点；**每一段可以单独指定交通方式**（步行/骑行/公交/驾车），地图按段用不同颜色绘制、在段中点标出「骑行 11 分钟」这类标签；下方按段拆开列出换乘/行驶细节，并汇总总距离与总耗时 |
 | 发布攻略 | 封面/正文/基本信息，**最多上传 20 张图片**（首张自动作为封面，可拖动排序、一键设为封面），按顺序添加地点后逐段选择交通工具并实时预览路线，加标签后发布即出现在首页 |
 | AI 助手 | SSE 流式逐字输出、推荐问题、引用社区攻略卡片；**接入真实模型时会把检索到的攻略作为上下文喂给模型**，让回答基于社区真实路线 |
@@ -202,16 +202,16 @@ lvyouxianmu/
 │  │  │  ├─ mock-route.js# 演示模式下的模拟路线生成
 │  │  │  ├─ ai-mock.js   # Mock 回答生成
 │  │  │  ├─ ai-retrieval.js # 攻略检索：给真实模型提供上下文
-│  │  │  ├─ ai-chats.js   # AI 对话记录（多会话、改名、删除）
 │  │  │  └─ geo.js       # 距离 / 耗时 / 模式元数据
-│  │  └─ routes/         # guides / route-api / ai / upload
+│  │  └─ routes/         # guides / route-api / ai / ai-chats / upload / auth / users / messages
 │  ├─ data/db.json       # 运行时数据（已 gitignore）
-│  └─ uploads/           # 用户上传的图片
+│  └─ uploads/           # 用户上传的图片与语音
 ├─ web/                  # Vue 3 前端
 │  └─ src/
-│     ├─ views/          # 首页 / 详情 / 发布 / AI 对话
-│     ├─ components/     # 卡片、封面插画、路线地图、时间轴…
+│     ├─ views/          # 首页 / 详情 / 发布 / AI 对话 / 消息
+│     ├─ components/     # 卡片、封面插画、路线地图、时间轴、语音气泡…
 │     ├─ api/            # 请求封装 + SSE 客户端
+│     ├─ lib/            # 录音（MediaRecorder）、语音播放、图片压缩
 │     ├─ stores/         # 登录态、未读消息、AI 对话记录（服务端 / 本地双存储）
 │     └─ styles/global.css
 ├─ scripts/smoke.mjs     # 接口冒烟测试
@@ -240,6 +240,7 @@ lvyouxianmu/
 | PATCH | `/api/ai/conversations/:id` | 改名 / 覆盖消息（流式结束后保存一次） |
 | DELETE | `/api/ai/conversations/:id` | 删除对话 |
 | POST | `/api/upload` | 图片上传：单张用 `file` 字段，多张用 `files` 字段（≤20 张，单张 ≤8MB） |
+| POST | `/api/upload/voice` | 语音上传（`file` 字段，audio/*，≤4MB），返回 `/uploads/xxx.webm` |
 | POST | `/api/auth/code` | 发送邮箱验证码（演示模式直接返回 `devCode`） |
 | POST | `/api/auth/login` | `{ email, code }` → `{ token, user }` |
 | GET | `/api/auth/me` | 用 `Authorization: Bearer <token>` 换回当前用户 |
@@ -253,7 +254,7 @@ lvyouxianmu/
 | GET | `/api/conversations` | 我的私信会话列表（含每人未读数） |
 | POST | `/api/conversations` | `{ userId }` 开始 / 继续和某人的私信 |
 | GET | `/api/conversations/:id` | 会话详情 + 全部消息（读的同时标记已读） |
-| POST | `/api/conversations/:id/messages` | `{ text }` 发一条私信 |
+| POST | `/api/conversations/:id/messages` | `{ text }` 或 `{ audio: { url, duration } }` 发一条私信（也可同时带） |
 | GET | `/api/messages/unread` | 未读总数（底部 Tab 红点） |
 
 ### 登录与权限

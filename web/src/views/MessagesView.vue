@@ -66,7 +66,10 @@ onMounted(async () => {
               <b>{{ c.other?.name || '用户' }}</b>
               <span class="time">{{ relativeTime(c.lastAt) }}</span>
             </span>
-            <span class="line2">{{ c.lastText || '还没有消息' }}</span>
+            <span class="line2">
+              <AppIcon v-if="c.lastKind === 'voice'" name="mic" :size="11" class="kind" />
+              {{ c.lastText || '还没有消息' }}
+            </span>
           </span>
           <span v-if="c.unread" class="badge">{{ c.unread > 99 ? '99+' : c.unread }}</span>
           <AppIcon v-else name="arrow" :size="14" class="arrow" />
@@ -149,6 +152,15 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.line2 .kind {
+  flex: none;
+  color: var(--brand);
+  opacity: 0.85;
 }
 
 .row.unread .line2 {

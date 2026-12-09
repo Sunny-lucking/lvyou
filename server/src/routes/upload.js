@@ -57,3 +57,44 @@ uploadApi.post('/upload', (req, res) => {
     res.status(400).json({ error: '没有收到文件' });
   });
 });
+
+/* ---------------- 语音消息 ---------------- */
+
+const AUDIO_EXT = {
+  'audio/webm': '.webm',
+  'audio/ogg': '.ogg',
+  'audio/mp4': '.m4a',
+  'audio/mpeg': '.mp3',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/aac': '.aac',
+};
+
+const voiceStorage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+  filename: (req, file, cb) => {
+    const ext = AUDIO_EXT[file.mimetype] || '.webm';
+    cb(null, `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}${ext}`);
+  },
+});
+
+const voiceUpload = multer({
+  storage: voiceStorage,
+  limits: { fileSize: 4 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    if (!/^audio\//.test(file.mimetype)) return cb(new Error('只能上传音频'));
+    cb(null, true);
+  },
+});
+
+uploadApi.post('/upload/voice', (req, res) => {
+  voiceUpload.single('file')(req, res, (err) => {
+    if (err) {
+      const msg =
+        err.code === 'LIMIT_FILE_SIZE' ? '语音不能超过 4MB（约 2 分钟）' : err.message || '上传失败';
+      return res.status(400).json({ error: msg });
+    }
+    if (!req.file) return res.status(400).json({ error: '没有收到音频' });
+    res.json({ url: `/uploads/${req.file.filename}`, size: req.file.size });
+  });
+});

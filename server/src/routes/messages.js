@@ -38,7 +38,8 @@ function summaryOf(db, conv, me) {
   return {
     id: conv.id,
     other: other ? publicCard(other, me) : null,
-    lastText: last?.text || '',
+    lastText: last?.audio ? `[语音] ${last.audio.duration}″` : last?.text || '',
+    lastKind: last?.audio ? 'voice' : 'text',
     lastSenderId: last?.senderId || null,
     lastAt: last?.createdAt || conv.createdAt,
     unread: unreadOf(conv, me.id),
@@ -48,7 +49,8 @@ function summaryOf(db, conv, me) {
 function messageDto(m, meId) {
   return {
     id: m.id,
-    text: m.text,
+    text: m.text || '',
+    audio: m.audio || null,
     senderId: m.senderId,
     mine: m.senderId === meId,
     createdAt: m.createdAt,
@@ -142,11 +144,27 @@ messagesApi.get('/conversations/:id', requireAuth, (req, res) => {
   });
 });
 
-/** 发消息 */
+/** 发消息：文字或语音（也可以都带） */
 messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
   const text = String(req.body?.text || '').trim();
-  if (!text) return res.status(400).json({ error: '消息不能为空' });
   if (text.length > MAX_TEXT) return res.status(400).json({ error: `消息最多 ${MAX_TEXT} 字` });
+
+  // 语音：只接受本站上传地址，时长 1-120 秒
+  const raw = req.body?.audio;
+  let audio = null;
+  if (raw && typeof raw === 'object') {
+    const url = String(raw.url || '').trim();
+    if (!/^\/uploads\/[\w.-]+\.(webm|ogg|m4a|mp3|wav|aac)$/i.test(url)) {
+      return res.status(400).json({ error: '语音地址不合法' });
+    }
+    const duration = Math.round(Number(raw.duration) || 0);
+    if (duration < 1 || duration > 120) {
+      return res.status(400).json({ error: '语音时长需要在 1-120 秒之间' });
+    }
+    audio = { url, duration };
+  }
+
+  if (!text && !audio) return res.status(400).json({ error: '消息不能为空' });
 
   const result = mutate((db) => {
     const conv = convOf(db, req.params.id);
@@ -156,6 +174,7 @@ messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
       id: newId('m'),
       senderId: req.user.id,
       text,
+      ...(audio ? { audio } : {}),
       createdAt: new Date().toISOString(),
       readBy: [req.user.id],
     };

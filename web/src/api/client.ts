@@ -152,11 +152,21 @@ export const api = {
       `/api/conversations/${id}`,
     ),
 
-  sendMessage: (id: string, text: string) =>
+  sendMessage: (id: string, payload: string | { text?: string; audio?: { url: string; duration: number } }) =>
     request<{ message: Message }>(`/api/conversations/${id}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(typeof payload === 'string' ? { text: payload } : payload),
     }),
+
+  /** 发语音前先上传音频，返回 /uploads/xxx 地址 */
+  uploadVoice: async (blob: Blob) => {
+    const form = new FormData();
+    form.append('file', blob, 'voice.webm');
+    const res = await fetch(`${BASE}/api/upload/voice`, { method: 'POST', body: form });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || '语音上传失败');
+    return data as { url: string; size: number };
+  },
 
   unreadMessages: () => request<{ count: number }>('/api/messages/unread'),
 

@@ -3,7 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/client';
 import type { Message, UserCard } from '@/types';
+import { formatSeconds, startRecording, voiceSupported, type Recorder } from '@/lib/recorder';
 import UserAvatar from '@/components/UserAvatar.vue';
+import VoiceBubble from '@/components/VoiceBubble.vue';
 import AppIcon from '@/components/AppIcon.vue';
 
 const route = useRoute();
@@ -16,6 +18,17 @@ const error = ref('');
 const text = ref('');
 const sending = ref(false);
 const listEl = ref<HTMLElement | null>(null);
+
+/* 语音录制 */
+const recorder = ref<Recorder | null>(null);
+const recording = ref(false);
+const recordSeconds = ref(0);
+const uploadingVoice = ref(false);
+const voiceError = ref('');
+let recordTimer: number | undefined;
+
+const canVoice = voiceSupported();
+const MAX_VOICE_SECONDS = 120;
 
 const conversationId = computed(() => String(route.params.id));
 
@@ -89,6 +102,78 @@ async function send() {
   }
 }
 
+/* ---------------- 语音 ---------------- */
+
+function stopRecordTimer() {
+  if (recordTimer) window.clearInterval(recordTimer);
+  recordTimer = undefined;
+}
+
+async function startVoice() {
+  if (recording.value || uploadingVoice.value) return;
+  voiceError.value = '';
+  error.value = '';
+
+  try {
+    recorder.value = await startRecording();
+    recording.value = true;
+    recordSeconds.value = 0;
+
+    recordTimer = window.setInterval(async () => {
+      recordSeconds.value = recorder.value?.elapsed() || 0;
+      // 到上限自动发出去，避免录太久
+      if (recordSeconds.value >= MAX_VOICE_SECONDS) await finishVoice();
+    }, 200);
+  } catch (err) {
+    voiceError.value = (err as Error).message;
+  }
+}
+
+async function finishVoice() {
+  const rec = recorder.value;
+  if (!rec) return;
+
+  stopRecordTimer();
+  recording.value = false;
+  const result = await rec.stop();
+  recorder.value = null;
+
+  if (!result) {
+    voiceError.value = '没录到声音，再试一次';
+    return;
+  }
+
+  uploadingVoice.value = true;
+  try {
+    const up = await api.uploadVoice(result.blob);
+    const res = await api.sendMessage(conversationId.value, {
+      text: '',
+      audio: { url: up.url, duration: result.duration },
+    });
+    messages.value = [...messages.value, res.message];
+    await nextTick();
+    scrollToBottom(true);
+  } catch (err) {
+    voiceError.value = (err as Error).message;
+  } finally {
+    uploadingVoice.value = false;
+    recordSeconds.value = 0;
+  }
+}
+
+function cancelVoice() {
+  stopRecordTimer();
+  recorder.value?.cancel();
+  recorder.value = null;
+  recording.value = false;
+  recordSeconds.value = 0;
+}
+
+function toggleVoice() {
+  if (recording.value) finishVoice();
+  else startVoice();
+}
+
 let timer: number | undefined;
 
 onMounted(async () => {
@@ -98,6 +183,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (timer) window.clearInterval(timer);
+  stopRecordTimer();
+  recorder.value?.cancel();
 });
 </script>
 
@@ -125,14 +212,25 @@ onBeforeUnmount(() => {
         <template v-else>
           <div v-for="row in rows" :key="row.message.id" class="msg-row">
             <span v-if="row.showTime" class="stamp">{{ formatTime(row.message.createdAt) }}</span>
-            <div class="msg" :class="row.message.mine ? 'mine' : 'theirs'">
-              <p>{{ row.message.text }}</p>
+            <div
+              class="msg"
+              :class="[row.message.mine ? 'mine' : 'theirs', { 'has-voice': row.message.audio, bare: row.message.audio && !row.message.text }]"
+            >
+              <VoiceBubble
+                v-if="row.message.audio"
+                :url="row.message.audio.url"
+                :duration="row.message.audio.duration"
+                :mine="row.message.mine"
+              />
+              <p v-if="row.message.text">{{ row.message.text }}</p>
             </div>
           </div>
         </template>
       </div>
 
-      <form class="composer" @submit.prevent="send">
+      <p v-if="voiceError" class="voice-error">{{ voiceError }}</p>
+
+      <form v-if="!recording" class="composer" @submit.prevent="send">
         <input
           v-model="text"
           type="text"
@@ -141,10 +239,46 @@ onBeforeUnmount(() => {
           enterkeyhint="send"
           aria-label="消息内容"
         />
-        <button class="send" type="submit" :disabled="!text.trim() || sending" aria-label="发送">
+        <button
+          v-if="canVoice && !text.trim()"
+          class="mic"
+          type="button"
+          :disabled="uploadingVoice"
+          :aria-label="uploadingVoice ? '上传中' : '录制语音'"
+          @click="toggleVoice"
+        >
+          <i v-if="uploadingVoice" class="spin" aria-hidden="true" />
+          <AppIcon v-else name="mic" :size="19" />
+        </button>
+        <button
+          v-else
+          class="send"
+          type="submit"
+          :disabled="!text.trim() || sending"
+          aria-label="发送"
+        >
           <AppIcon name="send" :size="18" />
         </button>
       </form>
+
+      <!-- 录音中 -->
+      <div v-else class="rec-bar">
+        <button class="rec-cancel" type="button" aria-label="取消录音" @click="cancelVoice">
+          <AppIcon name="trash" :size="16" />
+        </button>
+
+        <div class="rec-main">
+          <span class="rec-dot" aria-hidden="true" />
+          <span class="rec-time">{{ formatSeconds(recordSeconds) }}</span>
+          <span class="rec-wave" aria-hidden="true">
+            <i v-for="i in 18" :key="i" :style="{ height: `${6 + ((i * 7) % 14)}px` }" />
+          </span>
+        </div>
+
+        <button class="rec-send" type="button" aria-label="发送语音" @click="finishVoice">
+          <AppIcon name="send" :size="17" />
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -251,6 +385,27 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
+/* 语音气泡自己不画背景，交给 VoiceBubble */
+.msg.has-voice {
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+
+.msg.has-voice p {
+  margin-top: 4px;
+  padding: 8px 13px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+
+.msg.has-voice.mine p {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
 .msg.theirs {
   align-self: flex-start;
   background: #fff;
@@ -319,4 +474,163 @@ onBeforeUnmount(() => {
     overflow: hidden;
   }
 }
+
+/* ---------------- 语音录制 ---------------- */
+.mic {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--bg-3);
+  color: var(--ink-2);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mic:active {
+  background: #e6e6ec;
+}
+
+.mic:disabled {
+  opacity: 0.6;
+}
+
+.spin {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 43, 78, 0.2);
+  border-top-color: var(--brand);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.voice-error {
+  flex: none;
+  margin: 0 12px 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: #fff0f3;
+  border: 1px solid #ffd7df;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #c31236;
+}
+
+.rec-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  background: #fff;
+  border-top: 1px solid var(--line);
+}
+
+.rec-cancel {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--bg-3);
+  color: var(--ink-3);
+}
+
+.rec-main {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: #fff2f5;
+  border: 1px solid #ffd7df;
+}
+
+.rec-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: rec-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+  50% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+}
+
+.rec-time {
+  flex: none;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-wave {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.rec-wave i {
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--brand);
+  opacity: 0.55;
+  animation: rec-wave 0.9s ease-in-out infinite alternate;
+}
+
+.rec-wave i:nth-child(3n) {
+  animation-delay: 0.15s;
+}
+.rec-wave i:nth-child(3n + 1) {
+  animation-delay: 0.3s;
+}
+.rec-wave i:nth-child(4n) {
+  animation-delay: 0.45s;
+}
+
+@keyframes rec-wave {
+  from {
+    transform: scaleY(0.45);
+  }
+  to {
+    transform: scaleY(1.15);
+  }
+}
+
+.rec-send {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--brand);
+  color: #fff;
+}
+
+.rec-send:active {
+  transform: scale(0.94);
+}
+
+
 </style>
