@@ -53,6 +53,20 @@ export function isTouchDevice() {
   return window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 }
 
+/** 读出图片宽高，失败返回 null（消息里只用来做占位，不关键） */
+export async function readImageSize(
+  file: Blob,
+): Promise<{ width: number; height: number } | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const size = { width: bitmap.width, height: bitmap.height };
+    bitmap.close?.();
+    return size.width > 0 && size.height > 0 ? size : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 头像：居中裁成正方形并缩到 400px，统一成 JPEG */
 export async function makeAvatar(file: File, size = 400): Promise<File> {
   try {

@@ -157,6 +157,10 @@ try {
   /* ---------------- 详情页 ---------------- */
   await go(BASE + '/guide/g_dali');
   await page.waitForSelector('.route-card', { timeout: 10000 });
+  // 路线是进页面后异步向高德请求的，要等分段渲染出来再断言
+  await page
+    .waitForFunction(() => document.querySelectorAll('.leg').length >= 1, { timeout: 45000 })
+    .catch(() => undefined);
   const stops = await count('.stop');
   check('路线途经点', stops === 4, `stops=${stops}`);
 

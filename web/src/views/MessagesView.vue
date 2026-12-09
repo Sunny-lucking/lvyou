@@ -68,6 +68,7 @@ onMounted(async () => {
             </span>
             <span class="line2">
               <AppIcon v-if="c.lastKind === 'voice'" name="mic" :size="11" class="kind" />
+              <AppIcon v-else-if="c.lastKind === 'image'" name="image" :size="11" class="kind" />
               {{ c.lastText || '还没有消息' }}
             </span>
           </span>

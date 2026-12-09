@@ -152,7 +152,16 @@ export const api = {
       `/api/conversations/${id}`,
     ),
 
-  sendMessage: (id: string, payload: string | { text?: string; audio?: { url: string; duration: number } }) =>
+  sendMessage: (
+    id: string,
+    payload:
+      | string
+      | {
+          text?: string;
+          audio?: { url: string; duration: number };
+          image?: { url: string; width?: number | null; height?: number | null };
+        },
+  ) =>
     request<{ message: Message }>(`/api/conversations/${id}/messages`, {
       method: 'POST',
       body: JSON.stringify(typeof payload === 'string' ? { text: payload } : payload),

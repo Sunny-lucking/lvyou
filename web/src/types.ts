@@ -56,10 +56,17 @@ export interface AudioClip {
   duration: number;
 }
 
+export interface ImageClip {
+  url: string;
+  width?: number | null;
+  height?: number | null;
+}
+
 export interface Message {
   id: string;
   text: string;
   audio?: AudioClip | null;
+  image?: ImageClip | null;
   senderId: string;
   mine: boolean;
   createdAt: string;
@@ -69,7 +76,7 @@ export interface ConversationSummary {
   id: string;
   other: UserCard | null;
   lastText: string;
-  lastKind?: 'text' | 'voice';
+  lastKind?: 'text' | 'voice' | 'image';
   lastSenderId: string | null;
   lastAt: string;
   unread: number;

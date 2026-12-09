@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/client';
 import type { Message, UserCard } from '@/types';
 import { formatSeconds, startRecording, voiceSupported, type Recorder } from '@/lib/recorder';
+import { compressImage, readImageSize } from '@/lib/image';
 import UserAvatar from '@/components/UserAvatar.vue';
 import VoiceBubble from '@/components/VoiceBubble.vue';
 import AppIcon from '@/components/AppIcon.vue';
@@ -29,6 +30,12 @@ let recordTimer: number | undefined;
 
 const canVoice = voiceSupported();
 const MAX_VOICE_SECONDS = 120;
+
+/* 图片 */
+const imageInput = ref<HTMLInputElement | null>(null);
+const uploadingImage = ref(false);
+const imageError = ref('');
+const previewUrl = ref('');
 
 const conversationId = computed(() => String(route.params.id));
 
@@ -174,6 +181,49 @@ function toggleVoice() {
   else startVoice();
 }
 
+/* ---------------- 图片 ---------------- */
+
+function pickImage() {
+  if (uploadingImage.value) return;
+  imageError.value = '';
+  imageInput.value?.click();
+}
+
+async function onImagePick(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+
+  if (!/^image\//.test(file.type)) {
+    imageError.value = '只能发送图片';
+    return;
+  }
+
+  uploadingImage.value = true;
+  imageError.value = '';
+  try {
+    // 手机拍的照片先压到 1600px，发起来更快
+    const small = await compressImage(file, 1600, 0.85);
+    const [up, size] = await Promise.all([api.upload(small), readImageSize(small)]);
+    const res = await api.sendMessage(conversationId.value, {
+      text: '',
+      image: { url: up.url, width: size?.width ?? null, height: size?.height ?? null },
+    });
+    messages.value = [...messages.value, res.message];
+    await nextTick();
+    scrollToBottom(true);
+  } catch (err) {
+    imageError.value = (err as Error).message;
+  } finally {
+    uploadingImage.value = false;
+  }
+}
+
+function openPreview(url: string) {
+  previewUrl.value = url;
+}
+
 let timer: number | undefined;
 
 onMounted(async () => {
@@ -202,6 +252,14 @@ onBeforeUnmount(() => {
         <span v-else class="who placeholder">私信</span>
       </header>
 
+      <input
+        ref="imageInput"
+        type="file"
+        accept="image/*"
+        hidden
+        @change="onImagePick"
+      />
+
       <div ref="listEl" class="thread-body">
         <div v-if="loading" class="skeleton" style="height: 64px; border-radius: 16px" />
 
@@ -214,23 +272,47 @@ onBeforeUnmount(() => {
             <span v-if="row.showTime" class="stamp">{{ formatTime(row.message.createdAt) }}</span>
             <div
               class="msg"
-              :class="[row.message.mine ? 'mine' : 'theirs', { 'has-voice': row.message.audio, bare: row.message.audio && !row.message.text }]"
+              :class="[
+                row.message.mine ? 'mine' : 'theirs',
+                { 'has-media': row.message.audio || row.message.image },
+                { bare: (row.message.audio || row.message.image) && !row.message.text },
+              ]"
             >
+              <button
+                v-if="row.message.image"
+                class="img-wrap"
+                type="button"
+                @click="openPreview(row.message.image.url)"
+              >
+                <img :src="row.message.image.url" alt="图片消息" loading="lazy" />
+              </button>
+
               <VoiceBubble
                 v-if="row.message.audio"
                 :url="row.message.audio.url"
                 :duration="row.message.audio.duration"
                 :mine="row.message.mine"
               />
+
               <p v-if="row.message.text">{{ row.message.text }}</p>
             </div>
           </div>
         </template>
       </div>
 
-      <p v-if="voiceError" class="voice-error">{{ voiceError }}</p>
+      <p v-if="voiceError || imageError" class="voice-error">{{ voiceError || imageError }}</p>
 
       <form v-if="!recording" class="composer" @submit.prevent="send">
+        <button
+          class="ic-btn"
+          type="button"
+          :disabled="uploadingImage"
+          aria-label="发送图片"
+          @click="pickImage"
+        >
+          <i v-if="uploadingImage" class="spin" aria-hidden="true" />
+          <AppIcon v-else name="image" :size="19" />
+        </button>
         <input
           v-model="text"
           type="text"
@@ -241,9 +323,9 @@ onBeforeUnmount(() => {
         />
         <button
           v-if="canVoice && !text.trim()"
-          class="mic"
+          class="ic-btn"
           type="button"
-          :disabled="uploadingVoice"
+          :disabled="uploadingVoice || uploadingImage"
           :aria-label="uploadingVoice ? '上传中' : '录制语音'"
           @click="toggleVoice"
         >
@@ -280,6 +362,16 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </div>
+
+    <!-- 图片全屏预览 -->
+    <Transition name="zoom">
+      <div v-if="previewUrl" class="lightbox" @click.self="previewUrl = ''">
+        <img :src="previewUrl" alt="图片预览" @click="previewUrl = ''" />
+        <button class="lb-close" type="button" aria-label="关闭" @click="previewUrl = ''">
+          <AppIcon name="close" :size="20" />
+        </button>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -385,25 +477,25 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
-/* 语音气泡自己不画背景，交给 VoiceBubble */
-.msg.has-voice {
+/* 带媒体（语音/图片）的气泡自己不画背景，交给内部组件 */
+.img-wrap {
+  display: block;
+  max-width: 220px;
   padding: 0;
-  background: transparent;
   border: none;
-}
-
-.msg.has-voice p {
-  margin-top: 4px;
-  padding: 8px 13px;
   border-radius: 14px;
-  background: #fff;
-  border: 1px solid var(--line);
+  overflow: hidden;
+  background: var(--bg-3);
+  cursor: zoom-in;
 }
 
-.msg.has-voice.mine p {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: #fff;
+.img-wrap img {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }
 
 .msg.theirs {
@@ -418,6 +510,33 @@ onBeforeUnmount(() => {
   background: var(--brand);
   color: #fff;
   border-bottom-right-radius: 6px;
+}
+
+/* 这几条必须放在 .msg.mine / .msg.theirs 之后，
+   否则同权重会被上面的背景色覆盖（媒体气泡又变成整块纯色） */
+.msg.has-media {
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+
+.msg.has-media p {
+  margin-top: 4px;
+  padding: 8px 13px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.msg.has-media.mine p {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.msg.has-media.mine .img-wrap {
+  margin-left: auto;
 }
 
 .composer {
@@ -475,8 +594,9 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ---------------- 语音录制 ---------------- */
-.mic {
+/* ---------------- 语音录制 / 通用图标按钮 ---------------- */
+.mic,
+.ic-btn {
   flex: none;
   width: 40px;
   height: 40px;
@@ -488,11 +608,13 @@ onBeforeUnmount(() => {
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.mic:active {
+.mic:active,
+.ic-btn:active {
   background: #e6e6ec;
 }
 
-.mic:disabled {
+.mic:disabled,
+.ic-btn:disabled {
   opacity: 0.6;
 }
 
@@ -630,6 +752,50 @@ onBeforeUnmount(() => {
 
 .rec-send:active {
   transform: scale(0.94);
+}
+
+/* ---------------- 图片全屏预览 ---------------- */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(10, 10, 14, 0.94);
+}
+
+.lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  cursor: zoom-out;
+}
+
+.lb-close {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top));
+  right: 14px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  backdrop-filter: blur(6px);
+}
+
+.zoom-enter-active,
+.zoom-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.zoom-enter-from,
+.zoom-leave-to {
+  opacity: 0;
 }
 
 

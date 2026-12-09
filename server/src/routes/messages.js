@@ -35,11 +35,16 @@ function unreadOf(conv, meId) {
 function summaryOf(db, conv, me) {
   const other = findUser(db, otherOf(conv, me.id));
   const last = lastMessageOf(conv);
+  const kind = last?.audio ? 'voice' : last?.image ? 'image' : 'text';
   return {
     id: conv.id,
     other: other ? publicCard(other, me) : null,
-    lastText: last?.audio ? `[语音] ${last.audio.duration}″` : last?.text || '',
-    lastKind: last?.audio ? 'voice' : 'text',
+    lastText: last?.audio
+      ? `[语音] ${last.audio.duration}″`
+      : last?.image
+        ? '[图片]'
+        : last?.text || '',
+    lastKind: kind,
     lastSenderId: last?.senderId || null,
     lastAt: last?.createdAt || conv.createdAt,
     unread: unreadOf(conv, me.id),
@@ -51,6 +56,7 @@ function messageDto(m, meId) {
     id: m.id,
     text: m.text || '',
     audio: m.audio || null,
+    image: m.image || null,
     senderId: m.senderId,
     mine: m.senderId === meId,
     createdAt: m.createdAt,
@@ -144,27 +150,44 @@ messagesApi.get('/conversations/:id', requireAuth, (req, res) => {
   });
 });
 
-/** 发消息：文字或语音（也可以都带） */
+/** 发消息：文字 / 语音 / 图片（可以组合，比如图片配一句说明） */
 messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
   const text = String(req.body?.text || '').trim();
   if (text.length > MAX_TEXT) return res.status(400).json({ error: `消息最多 ${MAX_TEXT} 字` });
 
   // 语音：只接受本站上传地址，时长 1-120 秒
-  const raw = req.body?.audio;
+  const rawAudio = req.body?.audio;
   let audio = null;
-  if (raw && typeof raw === 'object') {
-    const url = String(raw.url || '').trim();
+  if (rawAudio && typeof rawAudio === 'object') {
+    const url = String(rawAudio.url || '').trim();
     if (!/^\/uploads\/[\w.-]+\.(webm|ogg|m4a|mp3|wav|aac)$/i.test(url)) {
       return res.status(400).json({ error: '语音地址不合法' });
     }
-    const duration = Math.round(Number(raw.duration) || 0);
+    const duration = Math.round(Number(rawAudio.duration) || 0);
     if (duration < 1 || duration > 120) {
       return res.status(400).json({ error: '语音时长需要在 1-120 秒之间' });
     }
     audio = { url, duration };
   }
 
-  if (!text && !audio) return res.status(400).json({ error: '消息不能为空' });
+  // 图片：必须是本站上传的图片，可带宽高用于占位
+  const rawImage = req.body?.image;
+  let image = null;
+  if (rawImage && typeof rawImage === 'object') {
+    const url = String(rawImage.url || '').trim();
+    if (!/^\/uploads\/[\w.-]+\.(jpg|jpeg|png|webp|gif)$/i.test(url)) {
+      return res.status(400).json({ error: '图片地址不合法' });
+    }
+    const w = Math.round(Number(rawImage.width) || 0);
+    const h = Math.round(Number(rawImage.height) || 0);
+    image = {
+      url,
+      width: w > 0 && w < 10000 ? w : null,
+      height: h > 0 && h < 10000 ? h : null,
+    };
+  }
+
+  if (!text && !audio && !image) return res.status(400).json({ error: '消息不能为空' });
 
   const result = mutate((db) => {
     const conv = convOf(db, req.params.id);
@@ -175,6 +198,7 @@ messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
       senderId: req.user.id,
       text,
       ...(audio ? { audio } : {}),
+      ...(image ? { image } : {}),
       createdAt: new Date().toISOString(),
       readBy: [req.user.id],
     };
