@@ -67,6 +67,7 @@ export interface Message {
   text: string;
   audio?: AudioClip | null;
   image?: ImageClip | null;
+  sticker?: string | null;
   senderId: string;
   mine: boolean;
   createdAt: string;
@@ -76,7 +77,7 @@ export interface ConversationSummary {
   id: string;
   other: UserCard | null;
   lastText: string;
-  lastKind?: 'text' | 'voice' | 'image';
+  lastKind?: 'text' | 'voice' | 'image' | 'sticker';
   lastSenderId: string | null;
   lastAt: string;
   unread: number;

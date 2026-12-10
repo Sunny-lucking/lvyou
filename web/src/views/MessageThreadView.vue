@@ -7,6 +7,7 @@ import { formatSeconds, startRecording, voiceSupported, type Recorder } from '@/
 import { compressImage, readImageSize } from '@/lib/image';
 import UserAvatar from '@/components/UserAvatar.vue';
 import VoiceBubble from '@/components/VoiceBubble.vue';
+import EmojiPanel from '@/components/EmojiPanel.vue';
 import AppIcon from '@/components/AppIcon.vue';
 
 const route = useRoute();
@@ -36,6 +37,10 @@ const imageInput = ref<HTMLInputElement | null>(null);
 const uploadingImage = ref(false);
 const imageError = ref('');
 const previewUrl = ref('');
+
+/* 表情 */
+const emojiOpen = ref(false);
+const inputRef = ref<HTMLInputElement | null>(null);
 
 const conversationId = computed(() => String(route.params.id));
 
@@ -224,6 +229,43 @@ function openPreview(url: string) {
   previewUrl.value = url;
 }
 
+/* ---------------- 表情 ---------------- */
+
+/** 插入到光标位置，保持输入焦点 */
+async function insertEmoji(emoji: string) {
+  const el = inputRef.value;
+  const start = el?.selectionStart ?? text.value.length;
+  const end = el?.selectionEnd ?? text.value.length;
+  text.value = text.value.slice(0, start) + emoji + text.value.slice(end);
+  await nextTick();
+  if (el) {
+    el.focus();
+    const pos = start + emoji.length;
+    el.setSelectionRange(pos, pos);
+  }
+}
+
+/** 贴图：直接作为一条消息发出 */
+async function sendSticker(emoji: string) {
+  if (sending.value) return;
+  sending.value = true;
+  try {
+    const res = await api.sendMessage(conversationId.value, { text: '', sticker: emoji });
+    messages.value = [...messages.value, res.message];
+    await nextTick();
+    scrollToBottom(true);
+  } catch (err) {
+    error.value = (err as Error).message;
+  } finally {
+    sending.value = false;
+  }
+}
+
+function toggleEmoji() {
+  emojiOpen.value = !emojiOpen.value;
+  if (!emojiOpen.value) inputRef.value?.focus();
+}
+
 let timer: number | undefined;
 
 onMounted(async () => {
@@ -274,10 +316,20 @@ onBeforeUnmount(() => {
               class="msg"
               :class="[
                 row.message.mine ? 'mine' : 'theirs',
-                { 'has-media': row.message.audio || row.message.image },
-                { bare: (row.message.audio || row.message.image) && !row.message.text },
+                {
+                  'has-media': row.message.audio || row.message.image || row.message.sticker,
+                },
+                {
+                  bare:
+                    (row.message.audio || row.message.image || row.message.sticker) &&
+                    !row.message.text,
+                },
+                { 'is-sticker': row.message.sticker && !row.message.image },
               ]"
             >
+              <span v-if="row.message.sticker && !row.message.image" class="sticker">
+                {{ row.message.sticker }}
+              </span>
               <button
                 v-if="row.message.image"
                 class="img-wrap"
@@ -313,7 +365,17 @@ onBeforeUnmount(() => {
           <i v-if="uploadingImage" class="spin" aria-hidden="true" />
           <AppIcon v-else name="image" :size="19" />
         </button>
+        <button
+          class="ic-btn"
+          type="button"
+          :class="{ on: emojiOpen }"
+          aria-label="表情"
+          @click="toggleEmoji"
+        >
+          <AppIcon name="smile" :size="19" />
+        </button>
         <input
+          ref="inputRef"
           v-model="text"
           type="text"
           maxlength="500"
@@ -361,6 +423,14 @@ onBeforeUnmount(() => {
           <AppIcon name="send" :size="17" />
         </button>
       </div>
+
+      <!-- 表情面板（放在输入区下面，不打断 form / 录音条的条件分支） -->
+      <EmojiPanel
+        v-if="emojiOpen && !recording"
+        @insert="insertEmoji"
+        @send="sendSticker"
+        @close="emojiOpen = false"
+      />
     </div>
 
     <!-- 图片全屏预览 -->
@@ -539,6 +609,20 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 
+/* 纯表情贴图：气泡透明，只显示大号 emoji */
+.msg.is-sticker {
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+
+.sticker {
+  display: block;
+  font-size: 44px;
+  line-height: 1.15;
+  user-select: none;
+}
+
 .composer {
   flex: none;
   display: flex;
@@ -616,6 +700,11 @@ onBeforeUnmount(() => {
 .mic:disabled,
 .ic-btn:disabled {
   opacity: 0.6;
+}
+
+.ic-btn.on {
+  background: #fff2f5;
+  color: var(--brand);
 }
 
 .spin {

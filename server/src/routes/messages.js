@@ -31,11 +31,31 @@ function unreadOf(conv, meId) {
   ).length;
 }
 
+/** 表情：只允许纯 emoji / 符号，最多 8 个字符，禁止夹带文字 */
+const EMOJI_ONLY = /^(?:[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f\u0020]){1,16}$/u;
+
+function parseSticker(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s || s.length > 8) return null;
+  // 至少含一个图形 emoji，且不含字母数字
+  if (!/\p{Extended_Pictographic}/u.test(s)) return null;
+  if (/[\p{L}\p{N}]/u.test(s)) return null;
+  if (!EMOJI_ONLY.test(s)) return null;
+  return s;
+}
+
 /** 列表用的会话摘要 */
 function summaryOf(db, conv, me) {
   const other = findUser(db, otherOf(conv, me.id));
   const last = lastMessageOf(conv);
-  const kind = last?.audio ? 'voice' : last?.image ? 'image' : 'text';
+  const kind = last?.audio
+    ? 'voice'
+    : last?.image
+      ? 'image'
+      : last?.sticker
+        ? 'sticker'
+        : 'text';
   return {
     id: conv.id,
     other: other ? publicCard(other, me) : null,
@@ -43,7 +63,9 @@ function summaryOf(db, conv, me) {
       ? `[语音] ${last.audio.duration}″`
       : last?.image
         ? '[图片]'
-        : last?.text || '',
+        : last?.sticker
+          ? `[表情] ${last.sticker}`
+          : last?.text || '',
     lastKind: kind,
     lastSenderId: last?.senderId || null,
     lastAt: last?.createdAt || conv.createdAt,
@@ -57,6 +79,7 @@ function messageDto(m, meId) {
     text: m.text || '',
     audio: m.audio || null,
     image: m.image || null,
+    sticker: m.sticker || null,
     senderId: m.senderId,
     mine: m.senderId === meId,
     createdAt: m.createdAt,
@@ -150,7 +173,7 @@ messagesApi.get('/conversations/:id', requireAuth, (req, res) => {
   });
 });
 
-/** 发消息：文字 / 语音 / 图片（可以组合，比如图片配一句说明） */
+/** 发消息：文字 / 语音 / 图片 / 表情（可以组合，比如图片配一句说明） */
 messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
   const text = String(req.body?.text || '').trim();
   if (text.length > MAX_TEXT) return res.status(400).json({ error: `消息最多 ${MAX_TEXT} 字` });
@@ -187,7 +210,16 @@ messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
     };
   }
 
-  if (!text && !audio && !image) return res.status(400).json({ error: '消息不能为空' });
+  // 表情贴图：只允许纯 emoji
+  let sticker = null;
+  if (req.body?.sticker !== undefined && req.body?.sticker !== null) {
+    sticker = parseSticker(req.body.sticker);
+    if (!sticker) return res.status(400).json({ error: '表情格式不合法' });
+  }
+
+  if (!text && !audio && !image && !sticker) {
+    return res.status(400).json({ error: '消息不能为空' });
+  }
 
   const result = mutate((db) => {
     const conv = convOf(db, req.params.id);
@@ -199,6 +231,7 @@ messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
       text,
       ...(audio ? { audio } : {}),
       ...(image ? { image } : {}),
+      ...(sticker ? { sticker } : {}),
       createdAt: new Date().toISOString(),
       readBy: [req.user.id],
     };

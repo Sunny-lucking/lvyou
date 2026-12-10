@@ -160,6 +160,7 @@ export const api = {
           text?: string;
           audio?: { url: string; duration: number };
           image?: { url: string; width?: number | null; height?: number | null };
+          sticker?: string;
         },
   ) =>
     request<{ message: Message }>(`/api/conversations/${id}/messages`, {
