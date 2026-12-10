@@ -41,14 +41,18 @@ if ((await countGuides()) === 0) {
 }
 
 // 已有数据时，补齐/刷新示例攻略（用户自己发的不会被覆盖）
-const { EXTRA_GUIDES } = await import('./seed-extra.js');
-const autoIds = await getGuideIdsByPrefix('g_auto_');
-const missingGuides = EXTRA_GUIDES.filter((g) => !autoIds.includes(g.id));
-if (missingGuides.length || autoIds.length !== EXTRA_GUIDES.length) {
-  await deleteGuidesByIds(autoIds);
-  await upsertGuides(EXTRA_GUIDES);
-  const total = await countGuides();
-  console.log(`[db] 示例攻略已同步：新增 ${missingGuides.length} 篇（共 ${total} 篇）`);
+// 默认不再自动重建：避免已经删掉的示例攻略在每次启动时被复活。
+// 需要恢复示例攻略时，用 SEED_SYNC=1 启动一次即可。
+if (process.env.SEED_SYNC === '1') {
+  const { EXTRA_GUIDES } = await import('./seed-extra.js');
+  const autoIds = await getGuideIdsByPrefix('g_auto_');
+  const missingGuides = EXTRA_GUIDES.filter((g) => !autoIds.includes(g.id));
+  if (missingGuides.length || autoIds.length !== EXTRA_GUIDES.length) {
+    await deleteGuidesByIds(autoIds);
+    await upsertGuides(EXTRA_GUIDES);
+    const total = await countGuides();
+    console.log(`[db] 示例攻略已同步：新增 ${missingGuides.length} 篇（共 ${total} 篇）`);
+  }
 }
 
 // 补齐种子作者的用户记录（主页、粉丝关系要用）

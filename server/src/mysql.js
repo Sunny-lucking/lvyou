@@ -112,6 +112,7 @@ const SCHEMA = [
     stats JSON NOT NULL,
     route JSON NULL,
     status VARCHAR(32) NOT NULL DEFAULT 'published',
+    source_url VARCHAR(512) NULL,
     created_at VARCHAR(40) NOT NULL,
     updated_at VARCHAR(40) NOT NULL,
     INDEX idx_guides_created_at (created_at),
@@ -159,9 +160,19 @@ const SCHEMA = [
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
+/** 增量列变更（对已存在的旧表补齐新列，重复执行安全） */
+const COLUMN_MIGRATIONS = [`ALTER TABLE guides ADD COLUMN source_url VARCHAR(512) NULL`];
+
 /** 自动建表（幂等） */
 export async function ensureSchema() {
   for (const sql of SCHEMA) {
     await query(sql);
+  }
+  for (const sql of COLUMN_MIGRATIONS) {
+    try {
+      await query(sql);
+    } catch (err) {
+      if (err.code !== 'ER_DUP_FIELDNAME') throw err;
+    }
   }
 }

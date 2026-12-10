@@ -24,7 +24,7 @@ const summary = (g) => ({
   excerpt: g.excerpt,
   city: g.city,
   scene: g.scene,
-  cover: g.cover || null,
+  cover: g.cover || g.images?.[0] || null,
   imageCount: (g.images?.length || 0) || (g.cover ? 1 : 0),
   tags: g.tags || [],
   author: g.author,

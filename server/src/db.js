@@ -57,6 +57,7 @@ export function userFromRow(row) {
 
 export function guideFromRow(row) {
   if (!row) return null;
+  const images = fromJson(row.images, []);
   return {
     id: row.id,
     title: row.title,
@@ -64,8 +65,9 @@ export function guideFromRow(row) {
     content: row.content || '',
     city: row.city,
     scene: row.scene,
-    cover: row.cover || null,
-    images: fromJson(row.images, []),
+    // 没有单独设置封面时，用图集第一张兜底
+    cover: row.cover || images[0] || null,
+    images,
     tags: fromJson(row.tags, []),
     budget: row.budget || '',
     bestSeason: row.best_season || '',
@@ -75,6 +77,7 @@ export function guideFromRow(row) {
     stats: fromJson(row.stats, { likes: 0, collects: 0, views: 0 }),
     route: fromJson(row.route, null),
     status: row.status,
+    sourceUrl: row.source_url || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -188,6 +191,7 @@ const GUIDE_COLUMNS = [
   'stats',
   'route',
   'status',
+  'source_url',
   'created_at',
   'updated_at',
 ];
@@ -200,7 +204,7 @@ function guideValues(g) {
     g.content || '',
     g.city || '未标注',
     g.scene || 'city',
-    g.cover || null,
+    g.cover || (Array.isArray(g.images) ? g.images[0] : null) || null,
     toJson(g.images || [], '[]'),
     toJson(g.tags || [], '[]'),
     g.budget || '',
@@ -211,6 +215,7 @@ function guideValues(g) {
     toJson(g.stats || { likes: 0, collects: 0, views: 0 }, '{}'),
     g.route ? toJson(g.route, null) : null,
     g.status || 'published',
+    g.sourceUrl || null,
     g.createdAt || new Date().toISOString(),
     g.updatedAt || g.createdAt || new Date().toISOString(),
   ];

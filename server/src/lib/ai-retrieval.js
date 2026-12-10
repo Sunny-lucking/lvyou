@@ -91,7 +91,7 @@ export function toSources(guides) {
     id: g.id,
     title: g.title,
     city: g.city,
-    cover: g.cover || null,
+    cover: g.cover || g.images?.[0] || null,
     scene: g.scene || null,
     stats: { likes: g.stats?.likes || 0 },
     author: g.author?.name || '',
