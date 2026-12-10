@@ -66,11 +66,17 @@
 # 1. 安装依赖（npm workspaces，一次装完前后端）
 npm install
 
-# 2. 启动（后端 8787 + 前端 5173 同时起）
+# 2. 在 .env 里配置 MySQL（见下方「MySQL 配置」）
+#    MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE
+
+# 3. 如果已有旧版 server/data/db.json，把历史数据迁移到 MySQL（可重复执行）
+npm run migrate
+
+# 4. 启动（后端 8787 + 前端 5173 同时起）
 npm run dev
 ```
 
-打开 <http://localhost:5173> 即可。首次启动会自动写入 58 篇示例攻略（10 篇精写 + 48 篇按城市生成），不需要手动初始化数据库。
+打开 <http://localhost:5173> 即可。首次连接会自动创建 `peigexing` 数据库和全部数据表，并写入 58 篇示例攻略（10 篇精写 + 48 篇按城市生成），不需要手动建库建表。
 
 也可以分开启动：
 
@@ -78,6 +84,23 @@ npm run dev
 npm run dev:server   # 后端 http://localhost:8787
 npm run dev:web      # 前端 http://localhost:5173（已配置 /api 代理）
 ```
+
+## MySQL 配置
+
+项目所有业务数据都存放在 MySQL（默认数据库名 `peigexing`），在 `.env` 中配置：
+
+```env
+MYSQL_HOST=127.0.0.1
+MYSQL_PORT=3306
+MYSQL_USER=root
+MYSQL_PASSWORD=你的密码
+MYSQL_DATABASE=peigexing
+MYSQL_POOL_LIMIT=10
+```
+
+- 首次连接会自动执行 `CREATE DATABASE IF NOT EXISTS` 并建表，无需手工初始化。
+- 如果本地还有旧版 `server/data/db.json`，执行 `npm run migrate` 可把用户、攻略、会话、私信、AI 对话等数据一次性导入 MySQL；脚本可重复执行，不会重复插入。
+- 忘记 MySQL 密码时，需要先用 MySQL Installer 或管理员方式重置本机账号密码，再来启动项目。
 
 ## 不配置任何 Key 也能完整跑
 
@@ -386,9 +409,12 @@ npm start          # 后端会自动托管 dist，访问 http://localhost:8787
 
 ## 数据说明
 
-- 数据存在 `server/data/db.json`，写入采用「临时文件 + rename」避免写坏
-- 里面包含 `guides`（攻略）、`users`（登录过的用户）、`sessions`（登录 token）
-- 重置数据：`npm run seed:force`（只重置攻略，不动用户）
+- 数据存放在 MySQL 的 `peigexing` 库中，连接配置见 `.env` 的 `MYSQL_*`
+- 表结构：`guides`（攻略）、`users`（用户/关注/收藏）、`sessions`（登录 token）、
+  `conversations` + `messages`（私信）、`ai_chats`（AI 对话）、`app_stats`（统计）
+- 嵌套字段（图片、标签、路线、统计、消息附件等）用 MySQL 的 `JSON` 列保存，对外 API 结构保持不变
+- 旧版 `server/data/db.json` 可用 `npm run migrate` 一次性导入；导入后原文件仍保留作备份
+- 重置攻略：`npm run seed:force`（只重置 `guides` 表，不动用户和登录数据）
 - 图片存在 `server/uploads/`，通过 `/uploads/xxx` 访问；一篇攻略最多 20 张，第一张即封面
 - 删除攻略时会连带删除它引用的图片文件，不会在 uploads 里留垃圾
 

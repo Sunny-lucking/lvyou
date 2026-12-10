@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mutate, UPLOAD_DIR } from '../db.js';
+import { updateUser, UPLOAD_DIR } from '../db.js';
 import {
   normalizeEmail,
   isValidEmail,
@@ -61,7 +61,7 @@ authApi.post('/auth/code', async (req, res) => {
   }
 });
 
-authApi.post('/auth/login', (req, res) => {
+authApi.post('/auth/login', async (req, res) => {
   const email = normalizeEmail(req.body?.email);
   const code = req.body?.code;
 
@@ -72,8 +72,8 @@ authApi.post('/auth/login', (req, res) => {
   const check = verifyCode(email, code);
   if (!check.ok) return res.status(400).json({ error: check.error });
 
-  const user = findOrCreateUser(email);
-  const token = issueSession(user.id);
+  const user = await findOrCreateUser(email);
+  const token = await issueSession(user.id);
 
   res.json({ token, user: publicUser(user) });
 });
@@ -82,13 +82,13 @@ authApi.get('/auth/me', (req, res) => {
   res.json({ user: publicUser(req.user) });
 });
 
-authApi.post('/auth/logout', requireAuth, (req, res) => {
-  destroySession(req.token);
+authApi.post('/auth/logout', requireAuth, async (req, res) => {
+  await destroySession(req.token);
   res.json({ ok: true });
 });
 
 /** 更新昵称 / 简介 / 头像 */
-authApi.patch('/auth/profile', requireAuth, (req, res) => {
+authApi.patch('/auth/profile', requireAuth, async (req, res) => {
   const rawName = req.body?.name;
   const rawBio = req.body?.bio;
   const rawAvatar = req.body?.avatar;
@@ -117,14 +117,11 @@ authApi.patch('/auth/profile', requireAuth, (req, res) => {
 
   const previousAvatar = req.user.avatar || null;
 
-  const updated = mutate((db) => {
-    const u = db.users.find((x) => x.id === req.user.id);
-    if (!u) return null;
-    if (typeof name === 'string') u.name = name;
-    if (typeof bio === 'string') u.bio = bio;
-    if (avatar !== undefined) u.avatar = avatar;
-    return u;
-  });
+  const patch = {};
+  if (typeof name === 'string') patch.name = name;
+  if (typeof bio === 'string') patch.bio = bio;
+  if (avatar !== undefined) patch.avatar = avatar;
+  const updated = await updateUser(req.user.id, patch);
 
   if (!updated) return res.status(404).json({ error: '用户不存在' });
 

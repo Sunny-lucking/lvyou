@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { CONFIG, hasAi } from '../config.js';
 import { readDb } from '../db.js';
+import { asyncRoute } from '../lib/async-route.js';
 import { composeMockAnswer, FOLLOW_UPS } from '../lib/ai-mock.js';
 import { retrieveGuides, toContext, toSources } from '../lib/ai-retrieval.js';
 
@@ -227,7 +228,7 @@ aiApi.get('/ai/status', (req, res) => {
   });
 });
 
-aiApi.post('/ai/chat', async (req, res) => {
+aiApi.post('/ai/chat', asyncRoute(async (req, res) => {
   const incoming = Array.isArray(req.body?.messages) ? req.body.messages : [];
   const messages = incoming
     .filter((m) => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant'))
@@ -235,7 +236,7 @@ aiApi.post('/ai/chat', async (req, res) => {
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_CONTENT) }));
 
   const question = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
-  const db = readDb();
+  const db = await readDb();
 
   // 检索社区攻略：Mock 和真实模型共用同一批参考
   const picked = retrieveGuides(question, db.guides, 3);
@@ -275,4 +276,4 @@ aiApi.post('/ai/chat', async (req, res) => {
     send(res, 'meta', { mock: true, fallback: true, error: err.message, sources });
     await streamMock(res, composeMockAnswer(question, db.guides));
   }
-});
+}));

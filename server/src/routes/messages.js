@@ -1,7 +1,16 @@
 import { Router } from 'express';
-import { mutate, readDb, newId } from '../db.js';
+import {
+  readDb,
+  getUserById,
+  getConversation,
+  getOrCreateConversation,
+  markConversationRead,
+  insertMessage,
+  newId,
+} from '../db.js';
 import { requireAuth } from '../lib/auth.js';
 import { findUser, publicCard } from '../lib/users.js';
+import { asyncRoute } from '../lib/async-route.js';
 
 export const messagesApi = Router();
 
@@ -87,143 +96,120 @@ function messageDto(m, meId) {
 }
 
 /** 我的会话列表 */
-messagesApi.get('/conversations', requireAuth, (req, res) => {
-  const db = readDb();
-  const items = (db.conversations || [])
-    .filter((c) => isMember(c, req.user.id))
-    .map((c) => summaryOf(db, c, req.user))
-    .sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt));
+messagesApi.get(
+  '/conversations',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const db = await readDb();
+    const items = (db.conversations || [])
+      .filter((c) => isMember(c, req.user.id))
+      .map((c) => summaryOf(db, c, req.user))
+      .sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt));
 
-  res.json({
-    total: items.length,
-    items,
-    unreadTotal: items.reduce((sum, c) => sum + c.unread, 0),
-  });
-});
+    res.json({
+      total: items.length,
+      items,
+      unreadTotal: items.reduce((sum, c) => sum + c.unread, 0),
+    });
+  }),
+);
 
 /** 和某人开始（或继续）私信，返回会话 id */
-messagesApi.post('/conversations', requireAuth, (req, res) => {
-  const targetId = String(req.body?.userId || '');
-  if (!targetId) return res.status(400).json({ error: '缺少 userId' });
-  if (targetId === req.user.id) return res.status(400).json({ error: '不能给自己发私信' });
+messagesApi.post(
+  '/conversations',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const targetId = String(req.body?.userId || '');
+    if (!targetId) return res.status(400).json({ error: '缺少 userId' });
+    if (targetId === req.user.id) return res.status(400).json({ error: '不能给自己发私信' });
 
-  const result = mutate((db) => {
-    const target = findUser(db, targetId);
-    if (!target) return null;
+    const target = await getUserById(targetId);
+    if (!target) return res.status(404).json({ error: '用户不存在' });
 
-    const existing = (db.conversations || []).find(
-      (c) =>
-        c.members.length === 2 &&
-        c.members.includes(req.user.id) &&
-        c.members.includes(targetId),
-    );
-    if (existing) {
-      // 进来就算已读
-      for (const m of existing.messages || []) {
-        if (m.senderId === targetId) {
-          m.readBy ||= [];
-          if (!m.readBy.includes(req.user.id)) m.readBy.push(req.user.id);
-        }
-      }
-      return existing;
-    }
-
-    const conv = {
-      id: newId('c'),
-      members: [req.user.id, targetId],
-      messages: [],
-      createdAt: new Date().toISOString(),
-    };
-    db.conversations.push(conv);
-    return conv;
-  });
-
-  if (!result) return res.status(404).json({ error: '用户不存在' });
-  res.status(201).json({ id: result.id });
-});
+    const result = await getOrCreateConversation(req.user.id, targetId);
+    res.status(201).json({ id: result.id });
+  }),
+);
 
 /** 会话详情 + 消息（同时标记已读） */
-messagesApi.get('/conversations/:id', requireAuth, (req, res) => {
-  const db = readDb();
-  const conv = convOf(db, req.params.id);
-  if (!isMember(conv, req.user.id)) return res.status(404).json({ error: '会话不存在' });
+messagesApi.get(
+  '/conversations/:id',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const db = await readDb();
+    const conv = convOf(db, req.params.id);
+    if (!isMember(conv, req.user.id)) return res.status(404).json({ error: '会话不存在' });
 
-  const me = req.user;
-  const other = findUser(db, otherOf(conv, me.id));
-  const messages = (conv.messages || []).map((m) => messageDto(m, me.id));
+    const me = req.user;
+    const other = findUser(db, otherOf(conv, me.id));
+    const messages = (conv.messages || []).map((m) => messageDto(m, me.id));
 
-  // 标记已读
-  mutate((d) => {
-    const c = d.conversations.find((x) => x.id === req.params.id);
-    if (!c) return;
-    for (const m of c.messages || []) {
-      if (m.senderId !== me.id) {
-        m.readBy ||= [];
-        if (!m.readBy.includes(me.id)) m.readBy.push(me.id);
-      }
-    }
-  });
+    // 标记已读
+    await markConversationRead(req.params.id, me.id);
 
-  res.json({
-    conversation: {
-      id: conv.id,
-      other: other ? publicCard(other, me) : null,
-    },
-    messages,
-  });
-});
+    res.json({
+      conversation: {
+        id: conv.id,
+        other: other ? publicCard(other, me) : null,
+      },
+      messages,
+    });
+  }),
+);
 
 /** 发消息：文字 / 语音 / 图片 / 表情（可以组合，比如图片配一句说明） */
-messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
-  const text = String(req.body?.text || '').trim();
-  if (text.length > MAX_TEXT) return res.status(400).json({ error: `消息最多 ${MAX_TEXT} 字` });
+messagesApi.post(
+  '/conversations/:id/messages',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const text = String(req.body?.text || '').trim();
+    if (text.length > MAX_TEXT) return res.status(400).json({ error: `消息最多 ${MAX_TEXT} 字` });
 
-  // 语音：只接受本站上传地址，时长 1-120 秒
-  const rawAudio = req.body?.audio;
-  let audio = null;
-  if (rawAudio && typeof rawAudio === 'object') {
-    const url = String(rawAudio.url || '').trim();
-    if (!/^\/uploads\/[\w.-]+\.(webm|ogg|m4a|mp3|wav|aac)$/i.test(url)) {
-      return res.status(400).json({ error: '语音地址不合法' });
+    // 语音：只接受本站上传地址，时长 1-120 秒
+    const rawAudio = req.body?.audio;
+    let audio = null;
+    if (rawAudio && typeof rawAudio === 'object') {
+      const url = String(rawAudio.url || '').trim();
+      if (!/^\/uploads\/[\w.-]+\.(webm|ogg|m4a|mp3|wav|aac)$/i.test(url)) {
+        return res.status(400).json({ error: '语音地址不合法' });
+      }
+      const duration = Math.round(Number(rawAudio.duration) || 0);
+      if (duration < 1 || duration > 120) {
+        return res.status(400).json({ error: '语音时长需要在 1-120 秒之间' });
+      }
+      audio = { url, duration };
     }
-    const duration = Math.round(Number(rawAudio.duration) || 0);
-    if (duration < 1 || duration > 120) {
-      return res.status(400).json({ error: '语音时长需要在 1-120 秒之间' });
+
+    // 图片：必须是本站上传的图片，可带宽高用于占位
+    const rawImage = req.body?.image;
+    let image = null;
+    if (rawImage && typeof rawImage === 'object') {
+      const url = String(rawImage.url || '').trim();
+      if (!/^\/uploads\/[\w.-]+\.(jpg|jpeg|png|webp|gif)$/i.test(url)) {
+        return res.status(400).json({ error: '图片地址不合法' });
+      }
+      const w = Math.round(Number(rawImage.width) || 0);
+      const h = Math.round(Number(rawImage.height) || 0);
+      image = {
+        url,
+        width: w > 0 && w < 10000 ? w : null,
+        height: h > 0 && h < 10000 ? h : null,
+      };
     }
-    audio = { url, duration };
-  }
 
-  // 图片：必须是本站上传的图片，可带宽高用于占位
-  const rawImage = req.body?.image;
-  let image = null;
-  if (rawImage && typeof rawImage === 'object') {
-    const url = String(rawImage.url || '').trim();
-    if (!/^\/uploads\/[\w.-]+\.(jpg|jpeg|png|webp|gif)$/i.test(url)) {
-      return res.status(400).json({ error: '图片地址不合法' });
+    // 表情贴图：只允许纯 emoji
+    let sticker = null;
+    if (req.body?.sticker !== undefined && req.body?.sticker !== null) {
+      sticker = parseSticker(req.body.sticker);
+      if (!sticker) return res.status(400).json({ error: '表情格式不合法' });
     }
-    const w = Math.round(Number(rawImage.width) || 0);
-    const h = Math.round(Number(rawImage.height) || 0);
-    image = {
-      url,
-      width: w > 0 && w < 10000 ? w : null,
-      height: h > 0 && h < 10000 ? h : null,
-    };
-  }
 
-  // 表情贴图：只允许纯 emoji
-  let sticker = null;
-  if (req.body?.sticker !== undefined && req.body?.sticker !== null) {
-    sticker = parseSticker(req.body.sticker);
-    if (!sticker) return res.status(400).json({ error: '表情格式不合法' });
-  }
+    if (!text && !audio && !image && !sticker) {
+      return res.status(400).json({ error: '消息不能为空' });
+    }
 
-  if (!text && !audio && !image && !sticker) {
-    return res.status(400).json({ error: '消息不能为空' });
-  }
-
-  const result = mutate((db) => {
-    const conv = convOf(db, req.params.id);
-    if (!isMember(conv, req.user.id)) return null;
+    const conv = await getConversation(req.params.id);
+    if (!isMember(conv, req.user.id)) return res.status(404).json({ error: '会话不存在' });
 
     const message = {
       id: newId('m'),
@@ -236,23 +222,21 @@ messagesApi.post('/conversations/:id/messages', requireAuth, (req, res) => {
       readBy: [req.user.id],
     };
 
-    conv.messages ||= [];
-    conv.messages.push(message);
-    if (conv.messages.length > MAX_MESSAGES) {
-      conv.messages = conv.messages.slice(-MAX_MESSAGES);
-    }
-    return message;
-  });
-
-  if (!result) return res.status(404).json({ error: '会话不存在' });
-  res.status(201).json({ message: messageDto(result, req.user.id) });
-});
+    const result = await insertMessage(req.params.id, message, MAX_MESSAGES);
+    if (!result) return res.status(404).json({ error: '会话不存在' });
+    res.status(201).json({ message: messageDto(result, req.user.id) });
+  }),
+);
 
 /** 全部未读数（给底部 Tab 红点用） */
-messagesApi.get('/messages/unread', requireAuth, (req, res) => {
-  const db = readDb();
-  const count = (db.conversations || [])
-    .filter((c) => isMember(c, req.user.id))
-    .reduce((sum, c) => sum + unreadOf(c, req.user.id), 0);
-  res.json({ count });
-});
+messagesApi.get(
+  '/messages/unread',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const db = await readDb();
+    const count = (db.conversations || [])
+      .filter((c) => isMember(c, req.user.id))
+      .reduce((sum, c) => sum + unreadOf(c, req.user.id), 0);
+    res.json({ count });
+  }),
+);

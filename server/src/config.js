@@ -53,6 +53,15 @@ export const CONFIG = {
     timeoutMs: Number(process.env.AI_TIMEOUT_MS || 60000),
     headers: AI_EXTRA_HEADERS,
   },
+  // MySQL：所有业务数据的持久化存储
+  mysql: {
+    host: (process.env.MYSQL_HOST || '127.0.0.1').trim(),
+    port: Number(process.env.MYSQL_PORT || 3306),
+    user: (process.env.MYSQL_USER || 'root').trim(),
+    password: process.env.MYSQL_PASSWORD || '',
+    database: (process.env.MYSQL_DATABASE || 'peigexing').trim(),
+    connectionLimit: Number(process.env.MYSQL_POOL_LIMIT || 10),
+  },
   // 邮件：SMTP（QQ/163/企业邮箱/阿里云邮件推送都支持）
   mail: {
     host: (process.env.SMTP_HOST || '').trim(),

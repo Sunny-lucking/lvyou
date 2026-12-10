@@ -1,27 +1,17 @@
-import { mutate } from '../db.js';
+import { getUsers, upsertUsers } from '../db.js';
 import { SEED_USERS } from '../seed-data.js';
 
 /** 启动时补齐种子作者的用户记录，保证他们的主页/粉丝数可用 */
-export function ensureSeedUsers() {
-  return mutate((db) => {
-    db.users ||= [];
-    let added = 0;
-    for (const seed of SEED_USERS) {
-      if (!db.users.some((u) => u.id === seed.id)) {
-        db.users.push({
-          ...seed,
-          favorites: [],
-          following: [...(seed.following || [])],
-        });
-        added += 1;
-      }
-    }
-    for (const u of db.users) {
-      u.following ||= [];
-      u.favorites ||= [];
-    }
-    return added;
-  });
+export async function ensureSeedUsers() {
+  const existing = await getUsers();
+  const known = new Set(existing.map((u) => u.id));
+  const missing = SEED_USERS.filter((seed) => !known.has(seed.id)).map((seed) => ({
+    ...seed,
+    favorites: seed.favorites || [],
+    following: seed.following || [],
+  }));
+  if (missing.length) await upsertUsers(missing);
+  return missing.length;
 }
 
 export function findUser(db, id) {

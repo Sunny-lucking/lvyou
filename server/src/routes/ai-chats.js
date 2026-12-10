@@ -1,6 +1,14 @@
 import { Router } from 'express';
-import { mutate, readDb, newId } from '../db.js';
+import {
+  getAiChats,
+  getAiChat,
+  insertAiChat,
+  updateAiChat,
+  deleteAiChat,
+  newId,
+} from '../db.js';
 import { requireAuth } from '../lib/auth.js';
+import { asyncRoute } from '../lib/async-route.js';
 
 export const aiChatsApi = Router();
 
@@ -57,95 +65,87 @@ function summaryOf(conv) {
     id: conv.id,
     title: conv.title,
     count: conv.messages?.length || 0,
-    preview: plainPreview(last?.content).slice(0, 60),
+    preview: plainPreview(last?.content || ''),
     updatedAt: conv.updatedAt,
   };
 }
 
-const mine = (db, userId) => (db.aiChats || []).filter((c) => c.userId === userId);
-
-function findMine(db, userId, id) {
-  return (db.aiChats || []).find((c) => c.id === id && c.userId === userId) || null;
-}
-
 /** 会话列表（按更新时间倒序） */
-aiChatsApi.get('/ai/conversations', requireAuth, (req, res) => {
-  const db = readDb();
-  const items = mine(db, req.user.id)
-    .map(summaryOf)
-    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-  res.json({ total: items.length, items });
-});
+aiChatsApi.get(
+  '/ai/conversations',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const items = (await getAiChats(req.user.id))
+      .map(summaryOf)
+      .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+    res.json({ total: items.length, items });
+  }),
+);
 
 /** 新建会话 */
-aiChatsApi.post('/ai/conversations', requireAuth, (req, res) => {
-  const now = new Date().toISOString();
-  const conv = {
-    id: newId('aic'),
-    userId: req.user.id,
-    title: String(req.body?.title || '新对话').slice(0, MAX_TITLE),
-    messages: sanitizeMessages(req.body?.messages),
-    createdAt: now,
-    updatedAt: now,
-  };
-  if (!conv.messages.length) conv.messages = [];
+aiChatsApi.post(
+  '/ai/conversations',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const now = new Date().toISOString();
+    const conv = {
+      id: newId('aic'),
+      userId: req.user.id,
+      title: String(req.body?.title || '新对话').slice(0, MAX_TITLE),
+      messages: sanitizeMessages(req.body?.messages),
+      createdAt: now,
+      updatedAt: now,
+    };
 
-  mutate((db) => {
-    db.aiChats ||= [];
-    db.aiChats.push(conv);
-    // 超出上限时删掉最旧的
-    const all = mine(db, req.user.id).sort(
-      (a, b) => new Date(b.updatedAt) - new Date(a.updatedAt),
-    );
-    if (all.length > MAX_CONVS) {
-      const drop = new Set(all.slice(MAX_CONVS).map((c) => c.id));
-      db.aiChats = db.aiChats.filter((c) => !drop.has(c.id));
-    }
-  });
+    await insertAiChat(conv, MAX_CONVS);
 
-  res.status(201).json({ conversation: { ...conv, ...summaryOf(conv) } });
-});
+    res.status(201).json({ conversation: { ...conv, ...summaryOf(conv) } });
+  }),
+);
 
 /** 单个会话详情 */
-aiChatsApi.get('/ai/conversations/:id', requireAuth, (req, res) => {
-  const db = readDb();
-  const conv = findMine(db, req.user.id, req.params.id);
-  if (!conv) return res.status(404).json({ error: '对话不存在' });
-  res.json({ conversation: conv });
-});
+aiChatsApi.get(
+  '/ai/conversations/:id',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const conv = await getAiChat(req.user.id, req.params.id);
+    if (!conv) return res.status(404).json({ error: '对话不存在' });
+    res.json({ conversation: conv });
+  }),
+);
 
 /** 改名 / 覆盖消息（前端流式结束后调用一次） */
-aiChatsApi.patch('/ai/conversations/:id', requireAuth, (req, res) => {
-  const body = req.body || {};
-  const result = mutate((db) => {
-    const conv = findMine(db, req.user.id, req.params.id);
-    if (!conv) return null;
+aiChatsApi.patch(
+  '/ai/conversations/:id',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const current = await getAiChat(req.user.id, req.params.id);
+    if (!current) return res.status(404).json({ error: '对话不存在' });
 
+    const patch = {};
     if (typeof body.title === 'string' && body.title.trim()) {
-      conv.title = body.title.trim().slice(0, MAX_TITLE);
+      patch.title = body.title.trim().slice(0, MAX_TITLE);
     }
     if (Array.isArray(body.messages)) {
-      conv.messages = sanitizeMessages(body.messages);
+      patch.messages = sanitizeMessages(body.messages);
       // 用户没手动改过标题时，用第一句问题当标题
-      if (!body.title && conv.title === '新对话') conv.title = titleFrom(conv.messages);
+      if (!body.title && current.title === '新对话') patch.title = titleFrom(patch.messages);
     }
-    conv.updatedAt = new Date().toISOString();
-    return conv;
-  });
+    patch.updatedAt = new Date().toISOString();
 
-  if (!result) return res.status(404).json({ error: '对话不存在' });
-  res.json({ conversation: { ...result, ...summaryOf(result) } });
-});
+    const result = await updateAiChat(req.user.id, req.params.id, patch);
+    res.json({ conversation: { ...result, ...summaryOf(result) } });
+  }),
+);
 
 /** 删除会话 */
-aiChatsApi.delete('/ai/conversations/:id', requireAuth, (req, res) => {
-  const removed = mutate((db) => {
-    const before = db.aiChats?.length || 0;
-    db.aiChats = (db.aiChats || []).filter(
-      (c) => !(c.id === req.params.id && c.userId === req.user.id),
-    );
-    return before !== db.aiChats.length;
-  });
-  if (!removed) return res.status(404).json({ error: '对话不存在' });
-  res.json({ ok: true });
-});
+aiChatsApi.delete(
+  '/ai/conversations/:id',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const removed = await deleteAiChat(req.user.id, req.params.id);
+    if (!removed) return res.status(404).json({ error: '对话不存在' });
+    res.json({ ok: true });
+  }),
+);

@@ -15,6 +15,7 @@
     "start": "npm --workspace server run start",
     "seed": "npm --workspace server run seed",
     "seed:force": "npm --workspace server run seed:force",
+    "migrate": "npm --workspace server run migrate",
     "smoke": "node scripts/smoke.mjs",
     "e2e": "node scripts/e2e.mjs",
     "mail:test": "node scripts/mail-test.mjs",

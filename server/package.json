@@ -8,13 +8,15 @@
     "dev": "node --watch-path=src src/index.js",
     "start": "node src/index.js",
     "seed": "node src/seed.js",
-    "seed:force": "node src/seed.js --force"
+    "seed:force": "node src/seed.js --force",
+    "migrate": "node src/migrate.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "multer": "^2.0.2",
+    "mysql2": "^3.26.5",
     "nodemailer": "^10.6.4"
   }
 }

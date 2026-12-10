@@ -3,7 +3,16 @@ import cors from 'cors';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG, ROOT, hasAmap, hasAi } from './config.js';
-import { ensureDirs, readDb, UPLOAD_DIR } from './db.js';
+import {
+  ensureDirs,
+  countGuides,
+  upsertGuides,
+  getGuideIdsByPrefix,
+  deleteGuidesByIds,
+  UPLOAD_DIR,
+} from './db.js';
+import { ensureSchema } from './mysql.js';
+import { asyncRoute } from './lib/async-route.js';
 import { guidesApi } from './routes/guides.js';
 import { routeApi } from './routes/route-api.js';
 import { aiApi } from './routes/ai.js';
@@ -16,36 +25,34 @@ import { authMiddleware } from './lib/auth.js';
 import { ensureSeedUsers } from './lib/users.js';
 
 ensureDirs();
+await ensureSchema();
 
 // 首次启动自动灌入种子数据，避免空库
-const db = readDb();
-if (db.guides.length === 0) {
+if ((await countGuides()) === 0) {
   const { GUIDES } = await import('./seed-data.js');
   const { EXTRA_GUIDES } = await import('./seed-extra.js');
-  db.guides = [...GUIDES, ...EXTRA_GUIDES].map((g) => ({
+  const all = [...GUIDES, ...EXTRA_GUIDES].map((g) => ({
     ...g,
     updatedAt: g.createdAt,
     status: 'published',
   }));
-  const { writeDb } = await import('./db.js');
-  writeDb(db);
-  console.log(`[db] 已自动写入 ${db.guides.length} 篇种子攻略`);
+  await upsertGuides(all);
+  console.log(`[db] 已自动写入 ${all.length} 篇种子攻略`);
 }
 
-// 已有数据时，补齐/刷新示例攻略（g_auto_* 是生成的，用户自己发的不会被覆盖）
+// 已有数据时，补齐/刷新示例攻略（用户自己发的不会被覆盖）
 const { EXTRA_GUIDES } = await import('./seed-extra.js');
-const beforeCount = db.guides.length;
-const kept = db.guides.filter((g) => !String(g.id).startsWith('g_auto_'));
-const missingGuides = EXTRA_GUIDES.filter((g) => !kept.some((x) => x.id === g.id));
-if (missingGuides.length || kept.length !== beforeCount) {
-  db.guides = [...kept, ...EXTRA_GUIDES];
-  const { writeDb } = await import('./db.js');
-  writeDb(db);
-  console.log(`[db] 示例攻略已同步：新增 ${missingGuides.length} 篇（共 ${db.guides.length} 篇）`);
+const autoIds = await getGuideIdsByPrefix('g_auto_');
+const missingGuides = EXTRA_GUIDES.filter((g) => !autoIds.includes(g.id));
+if (missingGuides.length || autoIds.length !== EXTRA_GUIDES.length) {
+  await deleteGuidesByIds(autoIds);
+  await upsertGuides(EXTRA_GUIDES);
+  const total = await countGuides();
+  console.log(`[db] 示例攻略已同步：新增 ${missingGuides.length} 篇（共 ${total} 篇）`);
 }
 
 // 补齐种子作者的用户记录（主页、粉丝关系要用）
-const addedUsers = ensureSeedUsers();
+const addedUsers = await ensureSeedUsers();
 if (addedUsers > 0) console.log(`[db] 已补齐 ${addedUsers} 个种子作者账号`);
 
 const app = express();
@@ -58,15 +65,18 @@ app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d' }));
 // 解析 Bearer token，给所有接口挂上 req.user（不强制登录）
 app.use(authMiddleware);
 
-app.get('/api/health', (req, res) => {
-  res.json({
-    ok: true,
-    time: new Date().toISOString(),
-    amap: hasAmap(),
-    ai: hasAi(),
-    guides: readDb().guides.length,
-  });
-});
+app.get(
+  '/api/health',
+  asyncRoute(async (req, res) => {
+    res.json({
+      ok: true,
+      time: new Date().toISOString(),
+      amap: hasAmap(),
+      ai: hasAi(),
+      guides: await countGuides(),
+    });
+  }),
+);
 
 app.use('/api', guidesApi);
 app.use('/api', routeApi);
@@ -96,6 +106,7 @@ app.use((err, req, res, next) => {
 
 app.listen(CONFIG.port, () => {
   const flags = [
+    'MySQL=已连接',
     hasAmap() ? '高德Web服务=已配置' : '高德Web服务=未配置(路线为模拟生成)',
     hasAi() ? `AI=${CONFIG.ai.model}` : 'AI=Mock',
   ];

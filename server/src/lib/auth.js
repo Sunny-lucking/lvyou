@@ -1,5 +1,13 @@
 import crypto from 'node:crypto';
-import { readDb, mutate, newId } from '../db.js';
+import {
+  getSession,
+  insertSession,
+  deleteSession,
+  getUserById,
+  getUserByEmail,
+  upsertUsers,
+  newId,
+} from '../db.js';
 
 const CODE_TTL = 10 * 60 * 1000; // 验证码 10 分钟
 const SESSION_TTL = 30 * 24 * 3600 * 1000; // 登录 30 天
@@ -79,57 +87,46 @@ function colorFor(email) {
   return COLORS[h % COLORS.length];
 }
 
-export function findOrCreateUser(email) {
-  return mutate((db) => {
-    let user = db.users.find((u) => u.email === email);
-    if (!user) {
-      const name = email.split('@')[0].slice(0, 16) || '旅行者';
-      user = {
-        id: newId('u'),
-        email,
-        name,
-        avatarColor: colorFor(email),
-        avatar: null,
-        bio: '旅行记录者',
-        favorites: [],
-        createdAt: new Date().toISOString(),
-      };
-      db.users.push(user);
-    }
-    user.favorites ||= [];
-    user.following ||= [];
-    if (user.avatar === undefined) user.avatar = null;
-    return user;
-  });
+export async function findOrCreateUser(email) {
+  let user = await getUserByEmail(email);
+  if (!user) {
+    const name = email.split('@')[0].slice(0, 16) || '旅行者';
+    user = {
+      id: newId('u'),
+      email,
+      name,
+      avatarColor: colorFor(email),
+      avatar: null,
+      bio: '旅行记录者',
+      favorites: [],
+      following: [],
+      createdAt: new Date().toISOString(),
+    };
+    await upsertUsers([user]);
+  }
+  return user;
 }
 
-export function issueSession(userId) {
+export async function issueSession(userId) {
   const token = crypto.randomBytes(24).toString('hex');
-  mutate((db) => {
-    db.sessions[token] = { userId, expiresAt: Date.now() + SESSION_TTL };
-  });
+  await insertSession(token, userId, Date.now() + SESSION_TTL);
   return token;
 }
 
-export function userFromToken(token) {
+export async function userFromToken(token) {
   if (!token) return null;
-  const db = readDb();
-  const session = db.sessions[token];
+  const session = await getSession(token);
   if (!session) return null;
   if (session.expiresAt < Date.now()) {
-    mutate((d) => {
-      delete d.sessions[token];
-    });
+    await deleteSession(token);
     return null;
   }
-  return db.users.find((u) => u.id === session.userId) || null;
+  return getUserById(session.userId);
 }
 
-export function destroySession(token) {
+export async function destroySession(token) {
   if (!token) return;
-  mutate((db) => {
-    delete db.sessions[token];
-  });
+  await deleteSession(token);
 }
 
 export function publicUser(user) {
@@ -147,12 +144,16 @@ export function publicUser(user) {
 }
 
 /** 解析 Authorization: Bearer <token> */
-export function authMiddleware(req, res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  req.token = token;
-  req.user = userFromToken(token);
-  next();
+export async function authMiddleware(req, res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    req.token = token;
+    req.user = await userFromToken(token);
+    next();
+  } catch (err) {
+    next(err);
+  }
 }
 
 export function requireAuth(req, res, next) {
