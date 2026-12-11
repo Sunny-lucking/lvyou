@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { auth } from '@/stores/auth';
 import AppIcon from './AppIcon.vue';
 import UserAvatar from './UserAvatar.vue';
 
 const route = useRoute();
+const router = useRouter();
 
 const navs = [
   { name: 'home', label: '发现', to: '/' },
@@ -16,12 +17,23 @@ const isActive = (name: string) =>
   name === 'home' ? route.name === 'home' : route.name === name;
 
 const isPublish = computed(() => route.name === 'publish');
+// 详情页在顶栏左侧显示返回按钮（顶栏 sticky，滚动时也能随时返回）
+const showBack = computed(() => route.name === 'guide');
 const initial = computed(() => (auth.user?.name || '').slice(0, 1));
+
+function goBack() {
+  if (window.history.state?.back) router.back();
+  else router.push('/');
+}
 </script>
 
 <template>
   <header class="header">
     <div class="container inner">
+      <button v-if="showBack" class="back-btn" type="button" aria-label="返回" @click="goBack">
+        <AppIcon name="back" :size="18" />
+      </button>
+
       <RouterLink to="/" class="logo" aria-label="培歌行首页">
         <span class="mark">行</span>
         <span class="word">培歌行</span>
@@ -79,6 +91,22 @@ const initial = computed(() => (auth.user?.name || '').slice(0, 1));
   display: flex;
   align-items: center;
   gap: 22px;
+}
+
+.back-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--ink-2);
+  flex: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.back-btn:hover {
+  background: var(--bg-3);
+  color: var(--brand);
 }
 
 .logo {
@@ -188,6 +216,12 @@ const initial = computed(() => (auth.user?.name || '').slice(0, 1));
   /* 底部 Tab 栏已经承担导航，顶栏只留 Logo 和头像；发布交给右下角悬浮按钮 */
   .nav {
     display: none;
+  }
+
+  .back-btn {
+    width: 32px;
+    height: 32px;
+    margin-left: -4px;
   }
 
   .publish-btn {

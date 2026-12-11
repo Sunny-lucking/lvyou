@@ -12,6 +12,7 @@ const route = useRoute();
 const router = useRouter();
 
 const items = ref<GuideSummary[]>([]);
+const columnCount = ref(4);
 const tags = ref<{ name: string; count: number }[]>([]);
 const loading = ref(true);
 const loadingMore = ref(false);
@@ -29,6 +30,18 @@ const sort = ref<'hot' | 'new'>('hot');
 const HOT = ['大理', '成都', '重庆夜景', '西湖', '青海湖'];
 
 const hasFilter = computed(() => Boolean(keyword.value || activeTag.value));
+
+/** 固定分配到各列：追加下一页时已有卡片不会因多列重新平衡而跳动 */
+const feedColumns = computed(() => {
+  const cols: GuideSummary[][] = Array.from({ length: columnCount.value }, () => []);
+  items.value.forEach((g, i) => cols[i % columnCount.value].push(g));
+  return cols;
+});
+
+function updateColumnCount() {
+  const w = window.innerWidth;
+  columnCount.value = w <= 860 ? 2 : w <= 1180 ? 3 : 4;
+}
 
 function syncFromQuery() {
   keyword.value = String(route.query.q || '');
@@ -136,6 +149,8 @@ function setSort(v: 'hot' | 'new') {
 
 onMounted(async () => {
   syncFromQuery();
+  updateColumnCount();
+  window.addEventListener('resize', updateColumnCount);
 
   observer = new IntersectionObserver(
     (entries) => {
@@ -160,6 +175,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   observer?.disconnect();
+  window.removeEventListener('resize', updateColumnCount);
   window.removeEventListener('touchstart', onTouchStart);
   window.removeEventListener('touchmove', onTouchMove);
   window.removeEventListener('touchend', onTouchEnd);
@@ -295,9 +311,11 @@ watch(
         </RouterLink>
       </div>
 
-      <TransitionGroup v-else tag="div" name="feed" class="masonry">
-        <GuideCard v-for="g in items" :key="g.id" :guide="g" />
-      </TransitionGroup>
+      <div v-else class="feed-grid" :style="{ '--cols': columnCount }">
+        <div v-for="(col, ci) in feedColumns" :key="ci" class="feed-col">
+          <GuideCard v-for="g in col" :key="g.id" :guide="g" />
+        </div>
+      </div>
 
       <!-- 滚动到底自动加载下一页 -->
       <div v-if="!loading && !error && items.length" ref="sentinel" class="sentinel">
@@ -639,14 +657,28 @@ watch(
   font-size: 40px;
 }
 
-/* ---------------- 列表过渡 ---------------- */
-.feed-enter-active {
-  transition: opacity 0.3s ease, transform 0.3s ease;
+/* ---------------- 瀑布流 ----------------
+   固定列容器：新卡片直接进对应列，不触发多列重排，也不需要入场动画 */
+.feed-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
 }
 
-.feed-enter-from {
-  opacity: 0;
-  transform: translateY(10px);
+.feed-col > * {
+  display: block;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 860px) {
+  .feed-grid {
+    gap: 10px;
+  }
+
+  .feed-col > * {
+    margin-bottom: 10px;
+  }
 }
 
 @media (max-width: 980px) {
@@ -736,7 +768,8 @@ watch(
     padding: 8px 12px;
   }
 
-  .masonry {
+  .masonry,
+  .feed-grid {
     margin-top: 10px;
   }
 }

@@ -200,11 +200,6 @@ watch(
 <template>
   <div class="page detail">
     <div class="container narrow">
-      <button class="back" type="button" @click="router.back()">
-        <AppIcon name="back" :size="16" />
-        返回
-      </button>
-
       <div v-if="loading" class="loading">
         <div class="skeleton" style="height: 22px; width: 42%; border-radius: 8px" />
         <div class="skeleton" style="height: 34px; width: 82%; margin-top: 14px; border-radius: 8px" />
@@ -396,22 +391,8 @@ watch(
   max-width: 860px;
 }
 
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 18px 0 10px;
-  font-size: 13.5px;
-  color: var(--ink-3);
-  transition: color 0.15s ease;
-}
-
-.back:hover {
-  color: var(--ink);
-}
-
 .loading {
-  padding: 6px 0 60px;
+  padding: 22px 0 60px;
 }
 
 .state {
@@ -858,13 +839,8 @@ h1 {
     padding: 0;
   }
 
-  .back {
-    margin: 8px 0 4px;
-    padding: 0 12px;
-  }
-
   .head {
-    padding: 4px 12px 0;
+    padding: 14px 12px 0;
   }
 
   h1 {
