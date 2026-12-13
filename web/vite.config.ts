@@ -1,6 +1,10 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { fileURLToPath, URL } from 'node:url';
+import { readFileSync } from 'node:fs';
+
+// 手机局域网用麦克风录音要求 HTTPS/localhost；HTTPS=0 可切回 http
+const httpsEnabled = process.env.HTTPS !== '0';
 
 export default defineConfig({
   plugins: [vue()],
@@ -14,6 +18,13 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: false,
+    host: '0.0.0.0',
+    https: httpsEnabled
+      ? {
+          key: readFileSync(fileURLToPath(new URL('./certs/localhost-key.pem', import.meta.url))),
+          cert: readFileSync(fileURLToPath(new URL('./certs/localhost-cert.pem', import.meta.url))),
+        }
+      : undefined,
     proxy: {
       '/api': { target: 'http://localhost:8787', changeOrigin: true },
       '/uploads': { target: 'http://localhost:8787', changeOrigin: true },

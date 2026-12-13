@@ -258,10 +258,6 @@ function goBack() {
     gap: 10px;
   }
 
-  .word {
-    display: none;
-  }
-
   .nav-item {
     padding: 0 9px;
     font-size: 13px;
