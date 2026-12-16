@@ -3,33 +3,33 @@ import { userFromToken } from './lib/auth.js';
 import { publicUser } from './lib/auth.js';
 
 /**
- * WebRTC 语音通话信令服务。
+ * WebRTC 语音 / 视频通话信令服务。
  * 挂在现有 HTTP server 的 /signal 路径上（Vite 开发环境由 /signal 的 ws 代理转发）。
  *
  * 协议（JSON 文本帧）：
  *   客户端 -> 服务端：
- *     { t: 'invite',  to, sdp, callId }        发起通话（带 offer SDP）
- *     { t: 'answer',  to, sdp, callId }        接听（带 answer SDP）
- *     { t: 'reject',  to, callId }             拒绝来电
- *     { t: 'end',     to, callId }             挂断
- *     { t: 'ice',     to, candidate, callId }  ICE 候选
- *     { t: 'ping' }                            心跳
+ *     { t: 'invite',  to, sdp, callId, video? }  发起通话（video=true 为视频通话，缺省语音）
+ *     { t: 'answer',  to, sdp, callId }          接听（带 answer SDP）
+ *     { t: 'reject',  to, callId }               拒绝来电
+ *     { t: 'end',     to, callId }               挂断
+ *     { t: 'ice',     to, candidate, callId }     ICE 候选
+ *     { t: 'ping' }                              心跳
  *   服务端 -> 客户端：
- *     { t: 'ready',   userId }                 连接鉴权成功
- *     { t: 'incoming', from, fromUser, sdp, callId }  来电
- *     { t: 'answered', from, sdp, callId }      对方已接听
- *     { t: 'rejected', from, callId }           对方拒绝
- *     { t: 'ended',    from, callId, reason }   对方挂断/忙线/超时/离线断连
+ *     { t: 'ready',   userId }                   连接鉴权成功
+ *     { t: 'incoming', from, fromUser, sdp, callId, video }  来电
+ *     { t: 'answered', from, sdp, callId, video }            对方已接听
+ *     { t: 'rejected', from, callId }             对方拒绝
+ *     { t: 'ended',    from, callId, reason }     对方挂断/忙线/超时/离线断连
  *     { t: 'ice',      from, candidate, callId }
- *     { t: 'error',    message }                错误提示
+ *     { t: 'error',    message }                  错误提示
  *
  * 说明：对方离线时不立刻结束呼叫，而是保留拨号态等待 RING_TIMEOUT；
- * 若对方在超时前上线，会把积压的来电推送过去，仍可接听。
+ * 若对方在超时前上线，会把积压的来电（含视频标记）推送过去，仍可接听。
  */
 
 /** userId -> Set<WebSocket> */
 const online = new Map();
-/** callId -> { from, to, status:'ringing'|'active', createdAt, sdp, fromUser, delivered } */
+/** callId -> { from, to, status:'ringing'|'active', createdAt, sdp, fromUser, video, delivered } */
 const calls = new Map();
 /** callId -> Timeout，模块级保存，任意连接都能清掉 */
 const ringingTimers = new Map();
@@ -127,6 +127,7 @@ export function attachSignaling(server) {
           fromUser: call.fromUser,
           sdp: call.sdp,
           callId,
+          video: call.video,
         });
         call.delivered = true;
         console.log(`[signal] 补推离线来电 ${callId} -> ${user.id}`);
@@ -171,6 +172,7 @@ export function attachSignaling(server) {
               createdAt: Date.now(),
               sdp: msg.sdp,
               fromUser,
+              video: msg.video === true,
               delivered: false,
             };
             calls.set(callId, call);
@@ -188,11 +190,11 @@ export function attachSignaling(server) {
             ringingTimers.set(callId, timer);
 
             if (socketsOf(to).size) {
-              sendToUser(to, { t: 'incoming', from: user.id, fromUser, sdp: msg.sdp, callId });
+              sendToUser(to, { t: 'incoming', from: user.id, fromUser, sdp: msg.sdp, callId, video: call.video });
               call.delivered = true;
             } else {
               // 对方离线：保留拨号态 30 秒，期间上线会补推来电
-              console.log(`[signal] ${to} 离线，呼叫 ${callId} 保持 ${RING_TIMEOUT / 1000} 秒`);
+              console.log(`[signal] ${to} 离线，${call.video ? '视频' : '语音'}呼叫 ${callId} 保持 ${RING_TIMEOUT / 1000} 秒`);
             }
             break;
           }
@@ -203,7 +205,7 @@ export function attachSignaling(server) {
             if (!call || call.to !== user.id) return;
             call.status = 'active';
             clearCallTimer(callId);
-            sendToUser(call.from, { t: 'answered', from: user.id, sdp: msg.sdp, callId });
+            sendToUser(call.from, { t: 'answered', from: user.id, sdp: msg.sdp, callId, video: call.video });
             // 通知对方其他设备结束（避免多头接听）
             for (const otherWs of socketsOf(user.id)) {
               if (otherWs !== ws) send(otherWs, { t: 'ended', from: call.from, callId, reason: 'answered-elsewhere' });

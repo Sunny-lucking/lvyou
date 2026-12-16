@@ -11,13 +11,20 @@ export const callState = reactive({
   seconds: 0,
   /** 是否静音 */
   muted: false,
-  /** 远端音频流，交给 <audio> 播放 */
+  /** 是否视频通话 */
+  video: false,
+  /** 视频通话中摄像头是否已关闭 */
+  cameraOff: false,
+  /** 本地音视频流（本地预览 / 画中画） */
+  localStream: null as MediaStream | null,
+  /** 远端音视频流，交给 <audio> / <video> 播放 */
   remoteStream: null as MediaStream | null,
   /** 错误提示，显示在通话状态页上 */
   errorMsg: '',
 });
 
 let timer: number | undefined;
+let endTimer: number | undefined;
 let sdpForIncoming: RTCSessionDescriptionInit | null = null;
 
 function startTimer() {
@@ -32,13 +39,59 @@ function stopTimer() {
   timer = undefined;
 }
 
+function scheduleReset(delay: number) {
+  if (endTimer) window.clearTimeout(endTimer);
+  endTimer = window.setTimeout(() => {
+    endTimer = undefined;
+    reset();
+  }, delay);
+}
+
+function cancelScheduledReset() {
+  if (endTimer) window.clearTimeout(endTimer);
+  endTimer = undefined;
+}
+
+/** 把浏览器媒体 / 信令错误翻译成用户能看懂的文案 */
+function friendlyError(raw: string, video: boolean, fallback?: string) {
+  if (/denied|permission|notallowed/i.test(raw)) {
+    return video
+      ? '麦克风或摄像头权限被拒绝，请在浏览器设置里允许'
+      : '麦克风权限被拒绝，请在浏览器设置里允许';
+  }
+  if (/notfound|devicesnotfound|requested device not found/i.test(raw)) {
+    return video ? '未找到可用的摄像头或麦克风' : '未找到可用的麦克风';
+  }
+  if (/notreadable|trackstart|could not start|in use/i.test(raw)) {
+    return video ? '摄像头或麦克风被其他应用占用' : '麦克风被其他应用占用';
+  }
+  if (/信令|signaling/i.test(raw)) return '连接未就绪，请稍后重试';
+  return raw || fallback || (video ? '视频通话发起失败' : '拨打失败');
+}
+
+function activateCall() {
+  if (callState.status !== 'active') {
+    callState.status = 'active';
+    callState.seconds = 0;
+    startTimer();
+  } else if (!timer) {
+    startTimer();
+  }
+}
+
 const client = new CallClient({
-  onIncoming(peer, sdp) {
+  onIncoming(peer, sdp, _callId, video) {
+    cancelScheduledReset();
     sdpForIncoming = sdp;
     callState.status = 'incoming';
     callState.peer = peer;
     callState.seconds = 0;
     callState.muted = false;
+    callState.video = video;
+    callState.cameraOff = false;
+    callState.localStream = null;
+    callState.remoteStream = null;
+    callState.errorMsg = '';
     client.setIncomingSdp(sdp);
     // 手机上用震动提醒（若支持）
     try {
@@ -48,30 +101,35 @@ const client = new CallClient({
     }
   },
   onAnswered() {
-    callState.status = 'active';
-    callState.seconds = 0;
-    startTimer();
+    activateCall();
   },
   onConnected() {
-    callState.status = 'active';
-    startTimer();
+    activateCall();
   },
   onRejected() {
     showEndHint('对方已拒绝');
   },
   onEnded(_callId, reason) {
     const text =
-      reason === 'offline'
-        ? '对方不在线'
-        : reason === 'busy'
-          ? '对方正在通话中'
-          : reason === 'timeout'
-            ? '对方暂时无人接听'
-            : '通话已结束';
+      reason === 'failed'
+        ? '网络连接失败，通话中断'
+        : reason === 'disconnected'
+          ? '通话已断开'
+          : reason === 'offline'
+            ? '对方不在线'
+            : reason === 'busy'
+              ? '对方正在通话中'
+              : reason === 'timeout'
+                ? '对方暂时无人接听'
+                : '通话已结束';
     showEndHint(text);
   },
   onRemoteStream(stream) {
     callState.remoteStream = stream;
+  },
+  onLocalStream(stream) {
+    callState.localStream = stream;
+    if (!stream) callState.cameraOff = false;
   },
   onError(message) {
     // 显示在通话浮层上；拨号/来电阶段出错时也把状态页保留住，让用户看到原因
@@ -98,46 +156,67 @@ function showEndHint(text: string) {
   stopTimer();
   callState.errorMsg = text;
   callState.remoteStream = null;
-  window.setTimeout(() => reset(), 1600);
+  callState.localStream = null;
+  callState.cameraOff = false;
+  scheduleReset(1600);
 }
 
 function reset() {
+  cancelScheduledReset();
   stopTimer();
   callState.status = 'idle';
   callState.peer = null;
   callState.seconds = 0;
   callState.muted = false;
+  callState.video = false;
+  callState.cameraOff = false;
+  callState.localStream = null;
   callState.remoteStream = null;
   callState.errorMsg = '';
   sdpForIncoming = null;
 }
 
-/** 拨号（从会话页顶部按钮触发） */
-export function startCall(to: string, peer: CallPeer) {
-  // 先立刻切到拨号状态：麦克风授权 / SDP 协商可能阻塞数秒，状态页必须先出来
+/** 拨号（从会话页顶部按钮触发）；video=true 为视频通话 */
+export function startCall(to: string, peer: CallPeer, video = false) {
+  cancelScheduledReset();
+  // 先立刻切到拨号状态：麦克风/摄像头授权与 SDP 协商可能阻塞数秒，状态页必须先出来
   callState.status = 'outgoing';
   callState.peer = peer;
   callState.seconds = 0;
   callState.muted = false;
+  callState.video = video;
+  callState.cameraOff = false;
+  callState.localStream = null;
+  callState.remoteStream = null;
   callState.errorMsg = '';
 
   // 异步建连，失败把原因显示在状态页上（不立即 reset，避免闪一下就没了）
-  void client.startCall(to, peer).catch((err) => {
+  void client.startCall(to, peer, video).catch((err) => {
     const raw = (err as Error).message || '';
-    callState.errorMsg = /denied|permission|notallowed/i.test(raw)
-      ? '麦克风权限被拒绝，请在浏览器设置里允许'
-      : /信令/.test(raw)
-        ? '连接未就绪，请稍后重试'
-        : raw || '拨打失败';
+    if (raw === 'CALL_CANCELLED') return;
+    callState.errorMsg = friendlyError(raw, video || callState.video);
   });
 }
 
 /** 接听 */
 export async function acceptCall() {
-  await client.acceptCall();
-  callState.status = 'active';
-  callState.seconds = 0;
-  startTimer();
+  if (callState.status !== 'incoming') return;
+  cancelScheduledReset();
+  try {
+    const ok = await client.acceptCall();
+    if (!ok) return;
+    activateCall();
+  } catch (err) {
+    const raw = (err as Error).message || '';
+    if (raw === 'CALL_CANCELLED') return;
+    stopTimer();
+    callState.errorMsg = friendlyError(raw, callState.video, '接听失败');
+    callState.remoteStream = null;
+    callState.localStream = null;
+    callState.cameraOff = false;
+    // 权限失败等原因接听不了：提示停留片刻后自动收起来
+    scheduleReset(2400);
+  }
 }
 
 /** 拒绝来电 */
@@ -154,7 +233,15 @@ export function endCall() {
 
 /** 静音切换 */
 export function toggleMute() {
+  if (callState.status === 'outgoing' && !callState.localStream) return;
   callState.muted = client.toggleMute();
+}
+
+/** 摄像头开关（仅视频通话） */
+export function toggleCamera() {
+  if (!callState.video) return;
+  if (callState.status === 'outgoing' && !callState.localStream) return;
+  callState.cameraOff = client.toggleCamera();
 }
 
 /** 格式化通话时长 mm:ss */

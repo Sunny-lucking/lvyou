@@ -1,5 +1,5 @@
 /**
- * WebRTC 语音通话核心：WebSocket 信令 + RTCPeerConnection。
+ * WebRTC 语音 / 视频通话核心：WebSocket 信令 + RTCPeerConnection。
  * 只负责媒体与信令，UI 状态由 stores/call.ts 管理。
  */
 
@@ -13,11 +13,18 @@ export interface CallPeer {
 }
 
 export interface CallEvents {
-  onIncoming?: (peer: CallPeer, sdp: RTCSessionDescriptionInit, callId: string) => void;
+  onIncoming?: (
+    peer: CallPeer,
+    sdp: RTCSessionDescriptionInit,
+    callId: string,
+    video: boolean,
+  ) => void;
   onAnswered?: (sdp: RTCSessionDescriptionInit, callId: string) => void;
   onRejected?: (callId: string) => void;
   onEnded?: (callId: string, reason?: string) => void;
-  onRemoteStream?: (stream: MediaStream) => void;
+  onRemoteStream?: (stream: MediaStream | null) => void;
+  /** 本地采集流就绪 / 释放（视频通话用于本地预览） */
+  onLocalStream?: (stream: MediaStream | null) => void;
   onConnected?: () => void;
   onError?: (message: string) => void;
 }
@@ -47,7 +54,10 @@ export class CallClient {
   callId = '';
   status: CallStatus = 'idle';
   peer: CallPeer | null = null;
+  /** 当前通话是否为视频通话（false 为纯语音） */
+  video = false;
   muted = false;
+  cameraOff = false;
 
   constructor(events: CallEvents) {
     this.events = events;
@@ -123,7 +133,10 @@ export class CallClient {
         this.status = 'incoming';
         this.callId = msg.callId;
         this.peer = msg.fromUser as CallPeer;
-        this.events.onIncoming?.(this.peer!, msg.sdp, msg.callId);
+        this.video = msg.video === true;
+        this.muted = false;
+        this.cameraOff = false;
+        this.events.onIncoming?.(this.peer!, msg.sdp, msg.callId, this.video);
         break;
       }
       case 'answered': {
@@ -159,22 +172,24 @@ export class CallClient {
     }
   }
 
-  /** 发起通话 */
-  async startCall(to: string, peer: CallPeer) {
+  /** 发起通话；video=true 时同时采集摄像头与麦克风 */
+  async startCall(to: string, peer: CallPeer, video = false) {
     if (this.status !== 'idle') throw new Error('正在通话中');
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) throw new Error(' Signaling 未连接');
 
     this.peer = peer;
+    this.video = video;
     this.callId = `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     this.status = 'outgoing';
     this.muted = false;
+    this.cameraOff = false;
 
     try {
       await this.ensureLocalStream();
       this.createPeerConnection();
       const offer = await this.pc!.createOffer();
       await this.pc!.setLocalDescription(offer);
-      this.send({ t: 'invite', to, sdp: offer, callId: this.callId });
+      this.send({ t: 'invite', to, sdp: offer, callId: this.callId, video: this.video });
     } catch (err) {
       this.cleanupCall();
       throw err;
@@ -188,9 +203,9 @@ export class CallClient {
     this.incomingSdp = sdp;
   }
 
-  /** 接听来电 */
-  async acceptCall() {
-    if (this.status !== 'incoming') return;
+  /** 接听来电（语音/视频按来电标记采集媒体）；失败会抛出由状态层展示原因 */
+  async acceptCall(): Promise<boolean> {
+    if (this.status !== 'incoming') return false;
     try {
       await this.ensureLocalStream();
       this.createPeerConnection();
@@ -201,9 +216,16 @@ export class CallClient {
       this.send({ t: 'answer', to: this.peer!.id, sdp: answer, callId: this.callId });
       this.status = 'active';
       this.events.onConnected?.();
+      return true;
     } catch (err) {
+      // 权限框期间对方已挂断 / 自己已拒绝，静默退出
+      if ((err as Error).message === 'CALL_CANCELLED') return false;
+      // 接听失败（如摄像头权限被拒）时告知主叫，避免对面白等到超时
+      if (this.peer && this.callId) {
+        this.send({ t: 'reject', to: this.peer.id, callId: this.callId });
+      }
       this.cleanupCall();
-      this.events.onError?.((err as Error).message || '接听失败');
+      throw err;
     }
   }
 
@@ -234,15 +256,46 @@ export class CallClient {
     return this.muted;
   }
 
+  /** 开关摄像头（仅视频通话），返回 true 表示摄像头已关闭 */
+  toggleCamera() {
+    if (!this.video || !this.localStream) return this.cameraOff;
+    this.cameraOff = !this.cameraOff;
+    this.localStream.getVideoTracks().forEach((track) => {
+      track.enabled = !this.cameraOff;
+    });
+    return this.cameraOff;
+  }
+
   private async ensureLocalStream() {
     if (this.localStream) return;
     if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error('当前环境无法使用麦克风，请检查是否已授权并使用 HTTPS');
+      throw new Error(
+        this.video
+          ? '当前环境无法使用摄像头和麦克风，请检查是否已授权并使用 HTTPS'
+          : '当前环境无法使用麦克风，请检查是否已授权并使用 HTTPS',
+      );
     }
-    this.localStream = await navigator.mediaDevices.getUserMedia({
+    const wantedStatus = this.status;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
-      video: false,
+      video: this.video
+        ? {
+            facingMode: { ideal: 'user' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          }
+        : false,
     });
+    // 等待授权期间用户已挂断 / 拒绝，立即释放采集设备
+    const stillWanted =
+      (wantedStatus === 'outgoing' && this.status === 'outgoing') ||
+      (wantedStatus === 'incoming' && this.status === 'incoming');
+    if (!stillWanted) {
+      stream.getTracks().forEach((t) => t.stop());
+      throw new Error('CALL_CANCELLED');
+    }
+    this.localStream = stream;
+    this.events.onLocalStream?.(stream);
   }
 
   private createPeerConnection() {
@@ -274,8 +327,10 @@ export class CallClient {
       if (pc.connectionState === 'connected') {
         this.events.onConnected?.();
       } else if (pc.connectionState === 'failed') {
-        this.events.onError?.('网络连接失败，通话中断');
+        // 先释放资源并通知上层关闭浮层（reason=failed 会显示网络错误提示）
+        const id = this.callId;
         this.endCall();
+        this.events.onEnded?.(id, 'failed');
       }
     };
   }
@@ -306,15 +361,15 @@ export class CallClient {
     this.pendingIce = [];
   }
 
-  /** 结束并释放所有媒体资源 */
+  /** 结束并释放所有媒体资源（麦克风、摄像头一并关闭） */
   private cleanupCall() {
     try {
       this.pc?.close();
     } catch {
       /* ignore */
     }
-    this.localStream?.getTracks().forEach((t) => t.stop());
     this.pc = null;
+    this.localStream?.getTracks().forEach((t) => t.stop());
     this.localStream = null;
     this.remoteStream = null;
     this.pendingIce = [];
@@ -322,6 +377,10 @@ export class CallClient {
     this.status = 'idle';
     this.callId = '';
     this.peer = null;
+    this.video = false;
     this.muted = false;
+    this.cameraOff = false;
+    this.events.onLocalStream?.(null);
+    this.events.onRemoteStream?.(null);
   }
 }

@@ -97,18 +97,22 @@ async function load(first = false) {
   }
 }
 
-/** 发起语音通话 */
+/** 发起语音 / 视频通话 */
 const calling = ref(false);
-async function callOther() {
+async function callOther(video: boolean) {
   if (!other.value || calling.value) return;
   calling.value = true;
   try {
-    await startCall(other.value.id, {
-      id: other.value.id,
-      name: other.value.name,
-      avatarColor: other.value.avatarColor,
-      avatar: other.value.avatar,
-    });
+    await startCall(
+      other.value.id,
+      {
+        id: other.value.id,
+        name: other.value.name,
+        avatarColor: other.value.avatarColor,
+        avatar: other.value.avatar,
+      },
+      video,
+    );
   } catch (err) {
     error.value = (err as Error).message || '拨打失败';
   } finally {
@@ -319,9 +323,20 @@ onBeforeUnmount(() => {
           aria-label="语音通话"
           title="语音通话"
           :disabled="calling"
-          @click="callOther"
+          @click="callOther(false)"
         >
           <AppIcon name="phone" :size="18" />
+        </button>
+        <button
+          v-if="other"
+          class="call-btn video"
+          type="button"
+          aria-label="视频通话"
+          title="视频通话"
+          :disabled="calling"
+          @click="callOther(true)"
+        >
+          <AppIcon name="video" :size="19" />
         </button>
       </header>
 
@@ -541,6 +556,15 @@ onBeforeUnmount(() => {
 
 .call-btn:disabled {
   opacity: 0.5;
+}
+
+.call-btn.video {
+  color: #2563eb;
+  background: #eaf2ff;
+}
+
+.call-btn.video:active {
+  background: #d6e6ff;
 }
 
 .who span {
