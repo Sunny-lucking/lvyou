@@ -1,15 +1,53 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, nextTick, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import AppHeader from './components/AppHeader.vue';
 import MobileTabBar from './components/MobileTabBar.vue';
 import CallOverlay from './components/CallOverlay.vue';
 import { auth } from './stores/auth';
 import { connectCall, disconnectCall } from './stores/call';
+import { feedKey, homeFeed } from './stores/homeFeed';
+import { takePendingScroll } from './router';
 
 const route = useRoute();
 // 登录页是全屏的，不显示顶部导航
 const showHeader = computed(() => route.name !== 'login');
+
+/**
+ * 新页面插入前执行路由要求的滚动。
+ * 此时旧页面已随 out-in 过渡移出、新页面还没进 DOM：
+ * 先归零，避免把上一个页面的滚动位置带过来，也避免去滚正在淡出的旧列表。
+ */
+function onPageBeforeEnter() {
+  const target = takePendingScroll();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  if (!target) return;
+
+  // 返回首页时由 HomeView 用离开前的列表快照还原滚动位置，这里不覆盖
+  const usesHomeSnapshot =
+    route.name === 'home' &&
+    homeFeed.snapshot &&
+    homeFeed.snapshot.key === feedKey(route.query.q, route.query.tag, route.query.sort);
+  if (usesHomeSnapshot) return;
+
+  nextTick(() => {
+    requestAnimationFrame(() => {
+      if (target.el) {
+        const el = document.querySelector(target.el);
+        if (el) {
+          const top = el.getBoundingClientRect().top + window.scrollY - (target.top ?? 0);
+          window.scrollTo({ top, behavior: 'instant' });
+          return;
+        }
+      }
+      window.scrollTo({
+        top: target.top ?? 0,
+        left: target.left ?? 0,
+        behavior: 'instant',
+      });
+    });
+  });
+}
 
 // 登录后连接通话信令，退出时断开（来电浮层全局常驻）
 watch(
@@ -26,7 +64,7 @@ watch(
   <AppHeader v-if="showHeader" />
 
   <router-view v-slot="{ Component, route }">
-    <transition name="page" mode="out-in">
+    <transition name="page" mode="out-in" @before-enter="onPageBeforeEnter">
       <component :is="Component" :key="route.path" />
     </transition>
   </router-view>

@@ -173,7 +173,7 @@ onMounted(async () => {
   window.addEventListener('touchmove', onTouchMove, { passive: false });
   window.addEventListener('touchend', onTouchEnd);
 
-  // 返回首页：列表已从快照同步还原，直接滚回原来的位置，不再重新请求
+  // 返回首页：列表已从快照同步还原，等列数布局更新完再滚回原来的位置，不再重新请求
   if (restored) {
     await nextTick();
     window.scrollTo({ top: restored.scrollY, behavior: 'instant' });

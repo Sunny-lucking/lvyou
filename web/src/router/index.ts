@@ -1,14 +1,40 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { isLoggedIn } from '@/stores/auth';
 
+type ScrollTarget = { top?: number; left?: number; el?: string; behavior?: ScrollBehavior };
+
+let pendingScroll: ScrollTarget | null = null;
+
+/** 取出本次导航要滚动到的位置；由 App.vue 在新页面挂载前执行 */
+export function takePendingScroll(): ScrollTarget | null {
+  const target = pendingScroll;
+  pendingScroll = null;
+  return target;
+}
+
 const router = createRouter({
   history: createWebHistory(),
   scrollBehavior(to, from, saved) {
     // 全局 html 开了 scroll-behavior: smooth，这里必须显式 instant，
     // 否则从列表下方点进详情页会先停在原位置再平滑滚回顶部。
-    if (saved) return { ...saved, behavior: 'instant' };
-    if (to.hash) return { el: to.hash, top: 90, behavior: 'instant' };
-    return { top: 0, behavior: 'instant' };
+    const target: ScrollTarget = saved
+      ? { ...saved, behavior: 'instant' }
+      : to.hash
+        ? { el: to.hash, top: 90, behavior: 'instant' }
+        : { top: 0, behavior: 'instant' };
+
+    // 同一页面只改 query（如首页切换筛选）：没有页面过渡，直接滚到目标
+    if (to.path === from.path) {
+      if (saved) return { ...saved, behavior: 'instant' };
+      if (to.hash) return { el: to.hash, top: 90, behavior: 'instant' };
+      return { top: 0, behavior: 'instant' };
+    }
+
+    // 跨页面切换：旧页面要先播 out-in 淡出动画，
+    // 此时直接滚动会把旧列表滚到顶部闪一下；先记下来，
+    // 等旧页面离场、新页面插入前由 App.vue 执行（见 onPageBeforeEnter）。
+    pendingScroll = target;
+    return false;
   },
   routes: [
     { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
