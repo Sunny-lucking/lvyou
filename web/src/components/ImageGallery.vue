@@ -86,6 +86,8 @@ function go(i: number) {
 }
 
 .track {
+  position: relative;
+  z-index: 0;
   display: flex;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
@@ -145,6 +147,7 @@ function go(i: number) {
 
 .counter {
   position: absolute;
+  z-index: 2;
   right: 12px;
   top: 12px;
   padding: 2px 9px;
@@ -158,8 +161,10 @@ function go(i: number) {
 
 .nav {
   position: absolute;
+  z-index: 2;
   top: 50%;
   transform: translateY(-50%);
+  cursor: pointer;
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -190,6 +195,7 @@ function go(i: number) {
 
 .dots {
   position: absolute;
+  z-index: 2;
   left: 50%;
   bottom: 10px;
   transform: translateX(-50%);
