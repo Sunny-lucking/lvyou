@@ -1,24 +1,34 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/client';
 import type { GuideSummary } from '@/types';
 import GuideCard from '@/components/GuideCard.vue';
 import AppIcon from '@/components/AppIcon.vue';
+import { consumeBrowserBack, feedKey, homeFeed } from '@/stores/homeFeed';
 
 const PAGE_SIZE = 12;
 
 const route = useRoute();
 const router = useRouter();
 
-const items = ref<GuideSummary[]>([]);
+// 从详情页返回（浏览器后退 / 返回按钮）时，先用离开前的快照还原列表，
+// 否则列表要重新拉第一页，页面高度不够，Vue Router 恢复滚动位置会被截断到顶部。
+const restored =
+  consumeBrowserBack() &&
+  homeFeed.snapshot &&
+  homeFeed.snapshot.key === feedKey(route.query.q, route.query.tag, route.query.sort)
+    ? homeFeed.snapshot
+    : null;
+
+const items = ref<GuideSummary[]>(restored ? [...restored.items] : []);
 const columnCount = ref(4);
-const tags = ref<{ name: string; count: number }[]>([]);
-const loading = ref(true);
+const tags = ref<{ name: string; count: number }[]>(restored ? [...restored.tags] : []);
+const loading = ref(!restored);
 const loadingMore = ref(false);
 const error = ref('');
-const total = ref(0);
-const hasMore = ref(false);
+const total = ref(restored?.total ?? 0);
+const hasMore = ref(restored?.hasMore ?? false);
 const refreshing = ref(false);
 const pullDistance = ref(0);
 const sentinel = ref<HTMLElement | null>(null);
@@ -26,6 +36,7 @@ const sentinel = ref<HTMLElement | null>(null);
 const keyword = ref('');
 const activeTag = ref('');
 const sort = ref<'hot' | 'new'>('hot');
+syncFromQuery();
 
 const HOT = ['大理', '成都', '重庆夜景', '西湖', '青海湖'];
 
@@ -148,7 +159,6 @@ function setSort(v: 'hot' | 'new') {
 }
 
 onMounted(async () => {
-  syncFromQuery();
   updateColumnCount();
   window.addEventListener('resize', updateColumnCount);
 
@@ -163,6 +173,14 @@ onMounted(async () => {
   window.addEventListener('touchmove', onTouchMove, { passive: false });
   window.addEventListener('touchend', onTouchEnd);
 
+  // 返回首页：列表已从快照同步还原，直接滚回原来的位置，不再重新请求
+  if (restored) {
+    await nextTick();
+    window.scrollTo({ top: restored.scrollY, behavior: 'instant' });
+    attachObserver();
+    return;
+  }
+
   await loadGuides(true);
 
   try {
@@ -170,6 +188,22 @@ onMounted(async () => {
     tags.value = t.tags.slice(0, 10);
   } catch {
     /* 标签加载失败不影响主列表 */
+  }
+});
+
+onBeforeRouteLeave(() => {
+  // 记录离开时的列表与滚动位置，供返回首页时还原
+  if (items.value.length) {
+    homeFeed.snapshot = {
+      key: feedKey(route.query.q, route.query.tag, route.query.sort),
+      items: items.value,
+      total: total.value,
+      hasMore: hasMore.value,
+      tags: tags.value,
+      scrollY: window.scrollY,
+    };
+  } else {
+    homeFeed.snapshot = null;
   }
 });
 

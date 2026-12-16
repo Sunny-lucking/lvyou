@@ -131,12 +131,14 @@ async function load(id: string) {
   route.value = null;
   try {
     const g = await api.guide(id);
+    // 请求返回时用户可能已经离开详情页（比如很快点了返回），别再操作全局滚动
+    if (pageRoute.params.id !== id) return;
     guide.value = g;
     collected.value = isFavorited(g.id);
     document.title = `${g.title} · 培歌行`;
     // 正文先渲染，路线在后台算（真实路线要多次请求，别让用户干等）
     loading.value = false;
-    window.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0, behavior: 'instant' });
     await Promise.all([loadRoute(), loadRelated(g)]);
   } catch (err) {
     error.value = (err as Error).message;
