@@ -28,6 +28,7 @@ export default defineConfig({
     proxy: {
       '/api': { target: 'http://localhost:8787', changeOrigin: true },
       '/uploads': { target: 'http://localhost:8787', changeOrigin: true },
+      '/signal': { target: 'ws://localhost:8787', ws: true, changeOrigin: true },
     },
   },
   build: {

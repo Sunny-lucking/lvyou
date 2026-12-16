@@ -9,6 +9,7 @@ import UserAvatar from '@/components/UserAvatar.vue';
 import VoiceBubble from '@/components/VoiceBubble.vue';
 import EmojiPanel from '@/components/EmojiPanel.vue';
 import AppIcon from '@/components/AppIcon.vue';
+import { startCall } from '@/stores/call';
 
 const route = useRoute();
 const router = useRouter();
@@ -93,6 +94,25 @@ async function load(first = false) {
     error.value = (err as Error).message;
   } finally {
     loading.value = false;
+  }
+}
+
+/** 发起语音通话 */
+const calling = ref(false);
+async function callOther() {
+  if (!other.value || calling.value) return;
+  calling.value = true;
+  try {
+    await startCall(other.value.id, {
+      id: other.value.id,
+      name: other.value.name,
+      avatarColor: other.value.avatarColor,
+      avatar: other.value.avatar,
+    });
+  } catch (err) {
+    error.value = (err as Error).message || '拨打失败';
+  } finally {
+    calling.value = false;
   }
 }
 
@@ -292,6 +312,17 @@ onBeforeUnmount(() => {
           <span>{{ other.name }}</span>
         </RouterLink>
         <span v-else class="who placeholder">私信</span>
+        <button
+          v-if="other"
+          class="call-btn"
+          type="button"
+          aria-label="语音通话"
+          title="语音通话"
+          :disabled="calling"
+          @click="callOther"
+        >
+          <AppIcon name="phone" :size="18" />
+        </button>
       </header>
 
       <input
@@ -490,6 +521,26 @@ onBeforeUnmount(() => {
   font-weight: 600;
   color: var(--ink);
   min-width: 0;
+  flex: 1;
+}
+
+.call-btn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #16a34a;
+  background: #eafaf0;
+  flex: none;
+}
+
+.call-btn:active {
+  background: #d3f2e0;
+}
+
+.call-btn:disabled {
+  opacity: 0.5;
 }
 
 .who span {

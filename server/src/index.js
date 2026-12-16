@@ -21,6 +21,7 @@ import { authApi } from './routes/auth.js';
 import { usersApi } from './routes/users.js';
 import { messagesApi } from './routes/messages.js';
 import { aiChatsApi } from './routes/ai-chats.js';
+import { attachSignaling } from './signaling.js';
 import { authMiddleware } from './lib/auth.js';
 import { ensureSeedUsers } from './lib/users.js';
 
@@ -108,12 +109,16 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: err.message || '服务器内部错误' });
 });
 
-app.listen(CONFIG.port, () => {
+const server = app.listen(CONFIG.port, () => {
   const flags = [
     'MySQL=已连接',
     hasAmap() ? '高德Web服务=已配置' : '高德Web服务=未配置(路线为模拟生成)',
     hasAi() ? `AI=${CONFIG.ai.model}` : 'AI=Mock',
+    '语音通话信令=/signal',
   ];
   console.log(`\n  培歌行 API 已启动  http://localhost:${CONFIG.port}`);
   console.log(`  ${flags.join('  |  ')}\n`);
 });
+
+// WebRTC 语音通话信令（复用同一个 HTTP server 处理 /signal 的 WebSocket 升级）
+attachSignaling(server);

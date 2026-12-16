@@ -1,12 +1,25 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import AppHeader from './components/AppHeader.vue';
 import MobileTabBar from './components/MobileTabBar.vue';
+import CallOverlay from './components/CallOverlay.vue';
+import { auth } from './stores/auth';
+import { connectCall, disconnectCall } from './stores/call';
 
 const route = useRoute();
 // 登录页是全屏的，不显示顶部导航
 const showHeader = computed(() => route.name !== 'login');
+
+// 登录后连接通话信令，退出时断开（来电浮层全局常驻）
+watch(
+  () => auth.user?.id,
+  (id) => {
+    if (id) connectCall();
+    else disconnectCall();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -19,6 +32,8 @@ const showHeader = computed(() => route.name !== 'login');
   </router-view>
 
   <MobileTabBar />
+
+  <CallOverlay />
 
   <footer class="footer">
     <div class="container footer-inner">
