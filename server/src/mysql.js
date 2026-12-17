@@ -160,9 +160,12 @@ const SCHEMA = [
     user_id VARCHAR(64) NOT NULL,
     text TEXT NOT NULL,
     images JSON NOT NULL,
+    parent_id VARCHAR(64) NULL,
+    reply_to_user_id VARCHAR(64) NULL,
     created_at VARCHAR(40) NOT NULL,
     INDEX idx_comments_guide (guide_id, created_at),
-    INDEX idx_comments_user (user_id)
+    INDEX idx_comments_user (user_id),
+    INDEX idx_comments_parent (parent_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS app_stats (
@@ -172,7 +175,12 @@ const SCHEMA = [
 ];
 
 /** 增量列变更（对已存在的旧表补齐新列，重复执行安全） */
-const COLUMN_MIGRATIONS = [`ALTER TABLE guides ADD COLUMN source_url VARCHAR(512) NULL`];
+const COLUMN_MIGRATIONS = [
+  `ALTER TABLE guides ADD COLUMN source_url VARCHAR(512) NULL`,
+  `ALTER TABLE comments ADD COLUMN parent_id VARCHAR(64) NULL`,
+  `ALTER TABLE comments ADD COLUMN reply_to_user_id VARCHAR(64) NULL`,
+  `ALTER TABLE comments ADD INDEX idx_comments_parent (parent_id)`,
+];
 
 /** 自动建表（幂等） */
 export async function ensureSchema() {
@@ -183,7 +191,7 @@ export async function ensureSchema() {
     try {
       await query(sql);
     } catch (err) {
-      if (err.code !== 'ER_DUP_FIELDNAME') throw err;
+      if (err.code !== 'ER_DUP_FIELDNAME' && err.code !== 'ER_DUP_KEYNAME') throw err;
     }
   }
 }

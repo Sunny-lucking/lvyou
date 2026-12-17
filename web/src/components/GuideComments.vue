@@ -8,6 +8,7 @@ import { compressImage } from '@/lib/image';
 import UserAvatar from './UserAvatar.vue';
 import AppIcon from './AppIcon.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
+import CommentReplyBox from './CommentReplyBox.vue';
 
 const props = defineProps<{ guideId: string }>();
 
@@ -28,11 +29,23 @@ const submitting = ref(false);
 const composerError = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
 
-const deleteTarget = ref<GuideComment | null>(null);
+const deleteTarget = ref<{ root: GuideComment; comment: GuideComment } | null>(null);
+const replyTarget = ref<{ rootId: string; comment: GuideComment } | null>(null);
 const lightbox = ref<{ images: string[]; index: number } | null>(null);
 
 const loggedIn = computed(() => Boolean(auth.user));
-const total = computed(() => comments.value.length);
+const total = computed(() =>
+  comments.value.reduce((n, c) => n + 1 + (c.replies?.length || 0), 0),
+);
+const deleteMessage = computed(() => {
+  const target = deleteTarget.value;
+  if (!target) return '';
+  const replyCount = target.root.id === target.comment.id ? target.root.replies?.length || 0 : 0;
+  if (replyCount > 0) {
+    return `删除后无法恢复，该评论下的 ${replyCount} 条回复也会一并删除，确定吗？`;
+  }
+  return '删除后无法恢复，确定要删除这条评论吗？';
+});
 const canSubmit = computed(
   () => !submitting.value && (text.value.trim().length > 0 || picked.value.length > 0),
 );
@@ -161,7 +174,7 @@ async function submit() {
       images = up.urls || [];
     }
     const res = await api.addGuideComment(props.guideId, { text: content, images });
-    comments.value = [res.comment, ...comments.value];
+    comments.value = [{ ...res.comment, replies: [] }, ...comments.value];
     text.value = '';
     for (const p of picked.value) URL.revokeObjectURL(p.preview);
     picked.value = [];
@@ -172,10 +185,32 @@ async function submit() {
   }
 }
 
+/* ---------------- 回复 ---------------- */
+
+function openReply(root: GuideComment, comment: GuideComment) {
+  if (submitting.value) return;
+  // 再次点击同一个「回复」收起输入框
+  if (replyTarget.value?.comment.id === comment.id) {
+    replyTarget.value = null;
+    return;
+  }
+  if (!requireLogin(router, route.fullPath)) return;
+  replyTarget.value = { rootId: root.id, comment };
+  notice.value = '';
+}
+
+function onReplySubmitted(root: GuideComment, reply: GuideComment) {
+  const target = comments.value.find((c) => c.id === root.id);
+  if (target) {
+    target.replies = [...(target.replies || []), reply];
+  }
+  replyTarget.value = null;
+}
+
 /* ---------------- 删除 ---------------- */
 
-function askDelete(c: GuideComment) {
-  deleteTarget.value = c;
+function askDelete(root: GuideComment, c: GuideComment) {
+  deleteTarget.value = { root, comment: c };
 }
 
 async function confirmDelete() {
@@ -184,8 +219,19 @@ async function confirmDelete() {
   if (!target) return;
   notice.value = '';
   try {
-    await api.deleteGuideComment(target.id);
-    comments.value = comments.value.filter((c) => c.id !== target.id);
+    await api.deleteGuideComment(target.comment.id);
+    const isRoot = target.root.id === target.comment.id;
+    if (isRoot) {
+      comments.value = comments.value.filter((c) => c.id !== target.root.id);
+    } else {
+      const root = comments.value.find((c) => c.id === target.root.id);
+      if (root?.replies) root.replies = root.replies.filter((r) => r.id !== target.comment.id);
+    }
+    // 清掉指向已删除评论的回复框
+    const rt = replyTarget.value;
+    if (rt && (rt.comment.id === target.comment.id || (isRoot && rt.rootId === target.root.id))) {
+      replyTarget.value = null;
+    }
   } catch (err) {
     notice.value = (err as Error).message || '删除失败，请稍后再试';
   }
@@ -193,8 +239,8 @@ async function confirmDelete() {
 
 /* ---------------- 图片预览 ---------------- */
 
-function openLightbox(c: GuideComment, index: number) {
-  lightbox.value = { images: c.images, index };
+function openLightbox(images: string[], index: number) {
+  lightbox.value = { images, index };
 }
 
 function closeLightbox() {
@@ -296,46 +342,147 @@ function onKeydown(e: KeyboardEvent) {
     <p v-else-if="!comments.length" class="c-empty">还没有评论，来写第一条吧</p>
 
     <ul v-else class="c-list">
-      <li v-for="c in comments" :key="c.id" class="c-item">
-        <RouterLink v-if="c.author?.id" :to="`/user/${c.author.id}`" class="c-avatar">
-          <UserAvatar
-            :name="c.author.name"
-            :color="c.author.avatarColor"
-            :src="c.author.avatar"
-            :size="36"
+      <li v-for="root in comments" :key="root.id" class="c-thread">
+        <div class="c-item">
+          <RouterLink v-if="root.author?.id" :to="`/user/${root.author.id}`" class="c-avatar">
+            <UserAvatar
+              :name="root.author.name"
+              :color="root.author.avatarColor"
+              :src="root.author.avatar"
+              :size="36"
+            />
+          </RouterLink>
+          <span v-else class="c-avatar">
+            <UserAvatar
+              :name="root.author?.name"
+              :color="root.author?.avatarColor"
+              :size="36"
+            />
+          </span>
+
+          <div class="c-main">
+            <div class="c-meta">
+              <strong>{{ root.author?.name || '旅行者' }}</strong>
+              <span class="c-time">{{ formatTime(root.createdAt) }}</span>
+              <span class="c-acts">
+                <button class="c-reply-btn" type="button" @click="openReply(root, root)">
+                  {{ replyTarget?.comment.id === root.id ? '收起' : '回复' }}
+                </button>
+                <button
+                  v-if="auth.user && root.author?.id === auth.user.id"
+                  class="c-del"
+                  type="button"
+                  @click="askDelete(root, root)"
+                >
+                  删除
+                </button>
+              </span>
+            </div>
+
+            <p v-if="root.text" class="c-text">{{ root.text }}</p>
+
+            <div
+              v-if="root.images?.length"
+              class="c-imgs"
+              :class="{ single: root.images.length === 1 }"
+            >
+              <button
+                v-for="(url, i) in root.images"
+                :key="`${url}-${i}`"
+                class="c-img"
+                type="button"
+                @click="openLightbox(root.images, i)"
+              >
+                <img :src="url" alt="评论图片" loading="lazy" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="replyTarget?.comment.id === root.id" class="c-reply-box-wrap">
+          <CommentReplyBox
+            :guide-id="guideId"
+            :parent-id="root.id"
+            :reply-to="root"
+            @cancel="replyTarget = null"
+            @submitted="(r) => onReplySubmitted(root, r)"
           />
-        </RouterLink>
-        <span v-else class="c-avatar">
-          <UserAvatar :name="c.author?.name" :color="c.author?.avatarColor" :size="36" />
-        </span>
+        </div>
 
-        <div class="c-main">
-          <div class="c-meta">
-            <strong>{{ c.author?.name || '旅行者' }}</strong>
-            <span class="c-time">{{ formatTime(c.createdAt) }}</span>
-            <button
-              v-if="auth.user && c.author?.id === auth.user.id"
-              class="c-del"
-              type="button"
-              @click="askDelete(c)"
+        <div v-if="root.replies?.length" class="c-replies">
+          <template v-for="r in root.replies" :key="r.id">
+            <div class="c-item c-reply">
+              <RouterLink v-if="r.author?.id" :to="`/user/${r.author.id}`" class="c-avatar">
+                <UserAvatar
+                  :name="r.author.name"
+                  :color="r.author.avatarColor"
+                  :src="r.author.avatar"
+                  :size="28"
+                />
+              </RouterLink>
+              <span v-else class="c-avatar">
+                <UserAvatar
+                  :name="r.author?.name"
+                  :color="r.author?.avatarColor"
+                  :size="28"
+                />
+              </span>
+
+              <div class="c-main">
+                <div class="c-meta">
+                  <strong>{{ r.author?.name || '旅行者' }}</strong>
+                  <span v-if="r.replyTo" class="c-reply-to">
+                    回复 <b>@{{ r.replyTo.name }}</b>
+                  </span>
+                  <span class="c-time">{{ formatTime(r.createdAt) }}</span>
+                  <span class="c-acts">
+                    <button class="c-reply-btn" type="button" @click="openReply(root, r)">
+                      {{ replyTarget?.comment.id === r.id ? '收起' : '回复' }}
+                    </button>
+                    <button
+                      v-if="auth.user && r.author?.id === auth.user.id"
+                      class="c-del"
+                      type="button"
+                      @click="askDelete(root, r)"
+                    >
+                      删除
+                    </button>
+                  </span>
+                </div>
+
+                <p v-if="r.text" class="c-text">{{ r.text }}</p>
+
+                <div
+                  v-if="r.images?.length"
+                  class="c-imgs"
+                  :class="{ single: r.images.length === 1 }"
+                >
+                  <button
+                    v-for="(url, i) in r.images"
+                    :key="`${url}-${i}`"
+                    class="c-img"
+                    type="button"
+                    @click="openLightbox(r.images, i)"
+                  >
+                    <img :src="url" alt="回复图片" loading="lazy" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div
+              v-if="replyTarget?.comment.id === r.id"
+              class="c-reply-box-wrap in-replies"
             >
-              删除
-            </button>
-          </div>
-
-          <p v-if="c.text" class="c-text">{{ c.text }}</p>
-
-          <div v-if="c.images?.length" class="c-imgs" :class="{ single: c.images.length === 1 }">
-            <button
-              v-for="(url, i) in c.images"
-              :key="`${url}-${i}`"
-              class="c-img"
-              type="button"
-              @click="openLightbox(c, i)"
-            >
-              <img :src="url" alt="评论图片" loading="lazy" />
-            </button>
-          </div>
+              <CommentReplyBox
+                :guide-id="guideId"
+                :parent-id="root.id"
+                :reply-to="r"
+                @cancel="replyTarget = null"
+                @submitted="(x) => onReplySubmitted(root, x)"
+              />
+            </div>
+          </template>
         </div>
       </li>
     </ul>
@@ -353,7 +500,7 @@ function onKeydown(e: KeyboardEvent) {
     <ConfirmDialog
       :open="!!deleteTarget"
       title="删除评论"
-      message="删除后无法恢复，确定要删除这条评论吗？"
+      :message="deleteMessage"
       confirm-text="删除"
       danger
       @confirm="confirmDelete"
@@ -633,7 +780,17 @@ function onKeydown(e: KeyboardEvent) {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
+}
+
+.c-thread {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.c-thread:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
 }
 
 .c-item {
@@ -650,19 +807,13 @@ function onKeydown(e: KeyboardEvent) {
 .c-main {
   flex: 1;
   min-width: 0;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.c-item:last-child .c-main {
-  border-bottom: none;
-  padding-bottom: 0;
 }
 
 .c-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   min-height: 20px;
 }
 
@@ -677,13 +828,22 @@ function onKeydown(e: KeyboardEvent) {
   color: var(--muted);
 }
 
-.c-del {
+.c-acts {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.c-reply-btn,
+.c-del {
   padding: 2px 4px;
   font-size: 12px;
   color: var(--muted);
 }
 
+.c-reply-btn:hover,
 .c-del:hover {
   color: var(--brand);
 }
@@ -734,6 +894,49 @@ function onKeydown(e: KeyboardEvent) {
 
 .c-img:hover img {
   transform: scale(1.04);
+}
+
+/* ---------------- 回复 ---------------- */
+
+.c-replies {
+  margin: 10px 0 0 46px;
+  padding: 1px 0 1px 12px;
+  border-left: 2px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.c-reply {
+  gap: 8px;
+}
+
+.c-reply .c-text {
+  margin-top: 3px;
+  font-size: 13.5px;
+}
+
+.c-reply .c-imgs {
+  max-width: 260px;
+  margin-top: 7px;
+}
+
+.c-reply-to {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.c-reply-to b {
+  font-weight: 600;
+  color: var(--brand);
+}
+
+.c-reply-box-wrap {
+  margin: 10px 0 0 46px;
+}
+
+.c-reply-box-wrap.in-replies {
+  margin: 0 0 0 36px;
 }
 
 .file {
@@ -823,6 +1026,23 @@ function onKeydown(e: KeyboardEvent) {
   .pick {
     width: 58px;
     height: 58px;
+  }
+
+  .c-replies {
+    margin-left: 38px;
+    padding-left: 10px;
+  }
+
+  .c-reply .c-imgs {
+    max-width: 230px;
+  }
+
+  .c-reply-box-wrap {
+    margin-left: 38px;
+  }
+
+  .c-reply-box-wrap.in-replies {
+    margin-left: 32px;
   }
 }
 </style>

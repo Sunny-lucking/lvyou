@@ -8,6 +8,7 @@ import {
   toggleMute,
   toggleCamera,
   formatCallTime,
+  retryCall,
 } from '@/stores/call';
 import AppIcon from './AppIcon.vue';
 import StreamVideo from './StreamVideo.vue';
@@ -88,6 +89,22 @@ const statusText = computed(() => {
 const callLabel = computed(() =>
   callState.video ? '培歌行 · 视频通话' : '培歌行 · 语音通话',
 );
+
+/** 权限被拒时给出“在哪里改设置”的具体提示，并保留重试入口 */
+const permissionDenied = computed(() => /权限被拒绝/.test(callState.errorMsg));
+const permissionHint = computed(() => {
+  const ua = navigator.userAgent;
+  if (/PeigexingShell/i.test(ua)) {
+    return '请到手机 设置 → 应用管理 → 培歌行 → 权限，允许「相机」和「麦克风」后重试';
+  }
+  if (/MicroMessenger/i.test(ua)) {
+    return '微信内置浏览器可能未开放摄像头/麦克风，请点右上角「…」→ 在浏览器中打开后重试';
+  }
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    return '请到 设置 → Safari 浏览器 → 网站设置，把本站的麦克风/摄像头改为「允许」';
+  }
+  return '请点地址栏左侧的锁图标 → 权限，把麦克风/摄像头改为「允许」后重试';
+});
 
 const visible = computed(() => callState.status !== 'idle');
 
@@ -249,6 +266,12 @@ watch(
           <p class="status" :class="{ 'status-error': callState.errorMsg }">
             {{ callState.errorMsg || statusText }}
           </p>
+          <div v-if="permissionDenied" class="permission-help">
+            <p class="permission-tip">{{ permissionHint }}</p>
+            <button class="retry-btn" type="button" @click="retryCall">
+              重新授权并重试
+            </button>
+          </div>
         </div>
 
         <div
@@ -603,6 +626,38 @@ watch(
   color: #ff9aa8;
   opacity: 1;
   font-size: 14px;
+}
+
+.permission-help {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+  max-width: min(320px, 86vw);
+}
+
+.permission-tip {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.retry-btn {
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 13px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.retry-btn:active {
+  background: rgba(255, 255, 255, 0.24);
 }
 
 /* ---------- 底部操作 ---------- */

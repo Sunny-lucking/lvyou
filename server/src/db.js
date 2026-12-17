@@ -511,6 +511,8 @@ function commentFromRow(row) {
     userId: row.user_id,
     text: row.text || '',
     images: fromJson(row.images, []),
+    parentId: row.parent_id || null,
+    replyToUserId: row.reply_to_user_id || null,
     createdAt: row.created_at,
   };
 }
@@ -530,13 +532,15 @@ export async function getComment(id) {
 
 export async function insertComment(comment) {
   await query(
-    'INSERT INTO comments (id, guide_id, user_id, text, images, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT INTO comments (id, guide_id, user_id, text, images, parent_id, reply_to_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     [
       comment.id,
       comment.guideId,
       comment.userId,
       comment.text || '',
       toJson(comment.images || [], '[]'),
+      comment.parentId || null,
+      comment.replyToUserId || null,
       comment.createdAt,
     ],
   );
@@ -546,6 +550,20 @@ export async function insertComment(comment) {
 export async function deleteComment(id) {
   const result = await query('DELETE FROM comments WHERE id=?', [id]);
   return result.affectedRows > 0;
+}
+
+/** 删除一条评论；若是主评论则连同其下所有回复一起删除，返回被删的所有行（用于清理图片） */
+export async function deleteCommentTree(id) {
+  const target = await getComment(id);
+  if (!target) return [];
+  let replies = [];
+  if (!target.parentId) {
+    const rows = await query('SELECT * FROM comments WHERE parent_id=?', [id]);
+    replies = rows.map(commentFromRow);
+    if (replies.length) await query('DELETE FROM comments WHERE parent_id=?', [id]);
+  }
+  await query('DELETE FROM comments WHERE id=?', [id]);
+  return [target, ...replies];
 }
 
 /** 删除某篇攻略的全部评论，返回被删的评论（用于顺手清理评论图片文件） */

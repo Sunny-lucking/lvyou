@@ -7,7 +7,7 @@ import {
   getCommentsByGuide,
   insertComment,
   getComment,
-  deleteComment,
+  deleteCommentTree,
   newId,
   UPLOAD_DIR,
 } from '../db.js';
@@ -31,14 +31,23 @@ function authorOf(comment, user) {
   };
 }
 
-function publicComment(comment, user) {
-  return {
+function publicComment(comment, user, userMap, replies) {
+  const base = {
     id: comment.id,
     text: comment.text,
     images: comment.images || [],
     author: authorOf(comment, user),
     createdAt: comment.createdAt,
+    parentId: comment.parentId || null,
+    replyTo: comment.replyToUserId
+      ? {
+          id: comment.replyToUserId,
+          name: userMap.get(comment.replyToUserId)?.name || '旅行者',
+        }
+      : null,
   };
+  if (replies) base.replies = replies;
+  return base;
 }
 
 function removeUploadFile(url) {
@@ -51,7 +60,27 @@ function removeUploadFile(url) {
   }
 }
 
-/** 攻略评论列表（最新在前） */
+/** 校验评论正文与图片字段 */
+function parseContent(body) {
+  const text = String(body?.text ?? '').trim();
+  const seen = new Set();
+  const images = [];
+  for (const raw of Array.isArray(body?.images) ? body.images : []) {
+    if (typeof raw !== 'string' || !IMAGE_RE.test(raw) || seen.has(raw)) continue;
+    seen.add(raw);
+    images.push(raw);
+    if (images.length >= MAX_IMAGES) break;
+  }
+  if (!text && !images.length) {
+    return { error: '评论内容不能为空，写点文字或配张图片吧' };
+  }
+  if (text.length > MAX_TEXT) {
+    return { error: `评论最多 ${MAX_TEXT} 个字` };
+  }
+  return { text, images };
+}
+
+/** 攻略评论列表（主评论最新在前，回复按时间正序挂在主评论下） */
 commentsApi.get(
   '/guides/:id/comments',
   asyncRoute(async (req, res) => {
@@ -63,14 +92,29 @@ commentsApi.get(
       getUsers(),
     ]);
     const userMap = new Map(users.map((u) => [u.id, u]));
+    const repliesByRoot = new Map();
+    for (const c of comments) {
+      if (!c.parentId) continue;
+      const list = repliesByRoot.get(c.parentId) || [];
+      list.push(c);
+      repliesByRoot.set(c.parentId, list);
+    }
+
+    const roots = comments.filter((c) => !c.parentId);
     res.json({
       total: comments.length,
-      items: comments.map((c) => publicComment(c, userMap.get(c.userId))),
+      items: roots.map((root) => {
+        const replies = (repliesByRoot.get(root.id) || [])
+          .slice()
+          .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+          .map((r) => publicComment(r, userMap.get(r.userId), userMap));
+        return publicComment(root, userMap.get(root.userId), userMap, replies);
+      }),
     });
   }),
 );
 
-/** 发表评论：文字和图片至少填一样 */
+/** 发表评论 / 回复：文字和图片至少填一样；回复时带 parentId + replyToId */
 commentsApi.post(
   '/guides/:id/comments',
   requireAuth,
@@ -78,21 +122,38 @@ commentsApi.post(
     const guide = await getGuide(req.params.id);
     if (!guide) return res.status(404).json({ error: '攻略不存在' });
 
-    const text = String(req.body?.text ?? '').trim();
-    const seen = new Set();
-    const images = [];
-    for (const raw of Array.isArray(req.body?.images) ? req.body.images : []) {
-      if (typeof raw !== 'string' || !IMAGE_RE.test(raw) || seen.has(raw)) continue;
-      seen.add(raw);
-      images.push(raw);
-      if (images.length >= MAX_IMAGES) break;
-    }
+    const parsed = parseContent(req.body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const { text, images } = parsed;
 
-    if (!text && !images.length) {
-      return res.status(400).json({ error: '评论内容不能为空，写点文字或配张图片吧' });
-    }
-    if (text.length > MAX_TEXT) {
-      return res.status(400).json({ error: `评论最多 ${MAX_TEXT} 个字` });
+    const parentIdRaw = typeof req.body?.parentId === 'string' ? req.body.parentId.trim() : '';
+    const replyToIdRaw = typeof req.body?.replyToId === 'string' ? req.body.replyToId.trim() : '';
+
+    let parentId = null;
+    let replyToUserId = null;
+    if (parentIdRaw) {
+      const parent = await getComment(parentIdRaw);
+      if (!parent || parent.guideId !== guide.id) {
+        return res.status(404).json({ error: '回复的评论不存在或已删除' });
+      }
+      // 只做两级结构：回复的回复也挂到同一主评论下
+      const rootId = parent.parentId || parent.id;
+      const root = parent.parentId ? await getComment(rootId) : parent;
+      if (!root || root.guideId !== guide.id) {
+        return res.status(404).json({ error: '回复的评论不存在或已删除' });
+      }
+
+      let target = parent;
+      if (replyToIdRaw && replyToIdRaw !== parent.id) {
+        const t = await getComment(replyToIdRaw);
+        if (!t || t.guideId !== guide.id || (t.id !== root.id && t.parentId !== root.id)) {
+          return res.status(400).json({ error: '回复的目标评论不存在或已删除' });
+        }
+        target = t;
+      }
+      parentId = rootId;
+      // 回复主评论本身不需要「回复 @xxx」，回复某条回复时才记录被回复人
+      replyToUserId = target.id === rootId ? null : target.userId;
     }
 
     const comment = {
@@ -101,14 +162,22 @@ commentsApi.post(
       userId: req.user.id,
       text,
       images,
+      parentId,
+      replyToUserId,
       createdAt: new Date().toISOString(),
     };
     await insertComment(comment);
-    res.status(201).json({ comment: publicComment(comment, req.user) });
+
+    const users = await getUsers();
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    userMap.set(req.user.id, req.user);
+    res.status(201).json({
+      comment: publicComment(comment, req.user, userMap, parentId ? undefined : []),
+    });
   }),
 );
 
-/** 删除自己的评论（同时清理评论里的图片） */
+/** 删除自己的评论（主评论会连同其下回复一起删除，同时清理图片） */
 commentsApi.delete(
   '/comments/:id',
   requireAuth,
@@ -118,8 +187,14 @@ commentsApi.delete(
     if (comment.userId !== req.user.id) {
       return res.status(403).json({ error: '只能删除自己的评论' });
     }
-    await deleteComment(comment.id);
-    for (const url of comment.images || []) removeUploadFile(url);
-    res.json({ ok: true, id: comment.id });
+    const removed = await deleteCommentTree(comment.id);
+    for (const c of removed) {
+      for (const url of c.images || []) removeUploadFile(url);
+    }
+    res.json({
+      ok: true,
+      id: comment.id,
+      deletedReplies: comment.parentId ? 0 : Math.max(0, removed.length - 1),
+    });
   }),
 );

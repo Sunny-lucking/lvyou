@@ -140,6 +140,12 @@ export interface GuideComment {
   images: string[];
   author: Author;
   createdAt: string;
+  /** 主评论为 null；回复时为主评论 id */
+  parentId?: string | null;
+  /** 回复某条回复时的被回复人；回复主评论为 null */
+  replyTo?: { id: string; name: string } | null;
+  /** 仅主评论携带：其下回复（按时间正序） */
+  replies?: GuideComment[];
 }
 
 export interface GeoPoint {
