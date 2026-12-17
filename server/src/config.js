@@ -63,6 +63,11 @@ export const CONFIG = {
     connectionLimit: Number(process.env.MYSQL_POOL_LIMIT || 10),
   },
   // 邮件：SMTP（QQ/163/企业邮箱/阿里云邮件推送都支持）
+  // 后台管理：未设置密码时 /admin 关闭，避免数据裸奔
+  admin: {
+    password: (process.env.ADMIN_PASSWORD || '').trim(),
+    sessionHours: Number(process.env.ADMIN_SESSION_HOURS || 12),
+  },
   mail: {
     host: (process.env.SMTP_HOST || '').trim(),
     port: Number(process.env.SMTP_PORT || 465),

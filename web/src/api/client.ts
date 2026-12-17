@@ -125,14 +125,19 @@ export const api = {
   guideComments: (id: string) =>
     request<{ total: number; items: GuideComment[] }>(`/api/guides/${id}/comments`),
 
-  addGuideComment: (id: string, payload: { text: string; images: string[] }) =>
+  addGuideComment: (
+    id: string,
+    payload: { text: string; images: string[]; parentId?: string; replyToId?: string },
+  ) =>
     request<{ comment: GuideComment }>(`/api/guides/${id}/comments`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   deleteGuideComment: (commentId: string) =>
-    request<{ ok: boolean; id: string }>(`/api/comments/${commentId}`, { method: 'DELETE' }),
+    request<{ ok: boolean; id: string; deletedReplies?: number }>(`/api/comments/${commentId}`, {
+      method: 'DELETE',
+    }),
 
   /* ---------------- 用户 / 关注 ---------------- */
   userProfile: (id: string) => request<{ user: UserProfile }>(`/api/users/${id}`),

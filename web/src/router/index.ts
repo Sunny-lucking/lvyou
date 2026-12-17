@@ -53,6 +53,12 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue') },
+    {
+      path: '/admin',
+      name: 'admin',
+      component: () => import('@/views/AdminView.vue'),
+      meta: { standalone: true },
+    },
     { path: '/user/:id', name: 'user', component: () => import('@/views/UserProfileView.vue') },
     {
       path: '/messages',

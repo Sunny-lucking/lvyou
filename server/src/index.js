@@ -22,6 +22,7 @@ import { usersApi } from './routes/users.js';
 import { messagesApi } from './routes/messages.js';
 import { commentsApi } from './routes/comments.js';
 import { aiChatsApi } from './routes/ai-chats.js';
+import { adminApi } from './routes/admin.js';
 import { attachSignaling } from './signaling.js';
 import { authMiddleware } from './lib/auth.js';
 import { ensureSeedUsers } from './lib/users.js';
@@ -93,6 +94,7 @@ app.use('/api', usersApi);
 app.use('/api', messagesApi);
 app.use('/api', commentsApi);
 app.use('/api', aiChatsApi);
+app.use('/api', adminApi);
 
 // 生产模式：直接用后端托管前端构建产物
 const distDir = path.join(ROOT, 'web', 'dist');
