@@ -20,6 +20,7 @@ import { uploadApi } from './routes/upload.js';
 import { authApi } from './routes/auth.js';
 import { usersApi } from './routes/users.js';
 import { messagesApi } from './routes/messages.js';
+import { commentsApi } from './routes/comments.js';
 import { aiChatsApi } from './routes/ai-chats.js';
 import { attachSignaling } from './signaling.js';
 import { authMiddleware } from './lib/auth.js';
@@ -90,6 +91,7 @@ app.use('/api', uploadApi);
 app.use('/api', authApi);
 app.use('/api', usersApi);
 app.use('/api', messagesApi);
+app.use('/api', commentsApi);
 app.use('/api', aiChatsApi);
 
 // 生产模式：直接用后端托管前端构建产物

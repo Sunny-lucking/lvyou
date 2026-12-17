@@ -134,6 +134,14 @@ export interface Guide extends Omit<GuideSummary, 'route'> {
   updatedAt?: string;
 }
 
+export interface GuideComment {
+  id: string;
+  text: string;
+  images: string[];
+  author: Author;
+  createdAt: string;
+}
+
 export interface GeoPoint {
   lng: number;
   lat: number;

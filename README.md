@@ -16,7 +16,7 @@
 | 模块 | 说明 |
 | --- | --- |
 | 发现页 | 双列 / 四列瀑布流卡片、封面自动生成插画、分类标签筛选、搜索、最热/最新排序；**滚动到底自动加载下一页**（每页 12 篇）+ 手机端**下拉刷新** |
-| 攻略详情 | 图文正文（支持 `##` 小标题、列表、加粗）、作者信息与关注按钮、点赞/收藏/分享、相关推荐 |
+| 攻略详情 | 图文正文（支持 `##` 小标题、列表、加粗）、作者信息与关注按钮、点赞/收藏/分享、**评论区（文字 + 最多 9 张图片，支持预览/删除）**、相关推荐 |
 | 作者主页 | `/user/:id`：头像昵称简介、攻略数/获赞/粉丝/关注四项统计，**关注 / 取关**、**私信**，攻略、粉丝、关注三个页签 |
 | 私信 | 从作者主页点「私信」开启会话；消息列表显示最后一条与未读数，聊天页气泡对话、4 秒轮询新消息，底部 Tab 带未读红点；**支持文字、语音、图片、表情贴图**（语音：录制、计时、进度播放且同一时刻只播一条；图片：上传前压缩、按原比例展示、点击全屏预览；表情：面板内置 72 个 emoji 可插入输入框，另有 32 个大贴图点击直接发送） |
 | 路线卡片 | 地图上标出起终点与途经点；**每一段可以单独指定交通方式**（步行/骑行/公交/驾车），地图按段用不同颜色绘制、在段中点标出「骑行 11 分钟」这类标签；下方按段拆开列出换乘/行驶细节，并汇总总距离与总耗时 |
@@ -146,22 +146,30 @@ AMAP_WEB_SERVICE_KEY=你的Web服务Key
 
 ## 接入真实 AI（可选）
 
-```ini
-AI_API_KEY=sk-xxxx
-AI_BASE_URL=https://api.deepseek.com/v1   # 兼容 OpenAI 协议的服务都可以
-AI_MODEL=deepseek-chat
-```
+默认走内置 Mock；填上 Key 即接入真实大模型（任意 OpenAI 兼容服务）。
 
-部分服务商需要额外的请求头，用 `AI_EXTRA_HEADERS` 传 JSON 即可：
+当前推荐**免费**方案是智谱 GLM（永久免费、国内直连、OpenAI 兼容；Key 格式为 `32位十六进制.16位随机串`，要整段复制）：
 
 ```ini
-# opencode.ai 的 Go 订阅端点必须带 x-opencode-session，否则 400 MissingSessionID
-AI_API_KEY=oc_sk_xxxx
-AI_BASE_URL=https://opencode.ai/inference/go/v1
-AI_MODEL=deepseek-v4.1-flash
-# 这一项代码会自动补（随机 UUID），也可以自己指定一个固定的
-AI_SESSION_ID=
+# 到 https://open.bigmodel.cn 注册并实名，在「API Keys」新建 Key，点复制按钮取完整 Key
+AI_API_KEY=你的完整智谱Key
+AI_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+AI_MODEL=glm-4-flash
 ```
+
+> 模型选择：`glm-4-flash` 永久免费、响应快，实测稳定；`glm-4.7-flash` 能力更强但高峰期经常报 `429 1305 该模型当前访问量过大`，遇到限流可切回 `glm-4-flash`（或稍后重试）。
+
+其他免费/试用额度方案（同样只改这三项，均无需要额外请求头）：
+
+| 服务 | BASE_URL | 模型示例 | 免费额度（以官网为准） |
+| --- | --- | --- | --- |
+| 智谱 GLM（最推荐） | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.7-flash` | Flash 系列永久免费；新用户另送 2000 万 tokens |
+| 魔搭 ModelScope | `https://api-inference.modelscope.cn/v1` | `Qwen/Qwen3.5-35B-A3B` | 每日约 2000 次调用（需绑阿里云账号并实名） |
+| 火山方舟（豆包） | `https://ark.cn-beijing.volces.com/api/v3` | 控制台创建的模型/接入点 ID | Doubao Lite 每日免费额度（需在控制台手动开通模型） |
+| 阿里云百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` / `qwen-flash` | 新用户每模型 100 万 tokens，90 天有效 |
+| 硅基流动 | `https://api.siliconflow.cn/v1` | 见官网免费模型列表 | 注册送 2000 万 tokens，部分小模型永久免费 |
+
+部分服务商需要额外的请求头，用 `AI_EXTRA_HEADERS` 传 JSON 即可（例如旧版 opencode.ai 的 `x-opencode-session`，代码会自动补）：
 
 填好后**先验证 Key 再重启**（不用重启服务，直接跑）：
 
@@ -203,9 +211,9 @@ npm run ai:test -- "大理两天怎么玩"
 | DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` / `deepseek-reasoner` |
 | OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
 | Moonshot | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
-| 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
-| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-plus` |
-| opencode-go | `https://opencode.ai/inference/go/v1` | `deepseek-v4.1-flash`（需 `x-opencode-session` 头，代码会自动补） |
+| 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` / `qwen-flash` |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.7-flash`（免费） / `glm-4-plus` |
+| opencode-go | `https://opencode.ai/inference/go/v1` | `deepseek-v4.1-flash`（需 `x-opencode-session` 头，代码会自动补；订阅到期会报 403） |
 
 ## 目录结构
 
@@ -252,6 +260,9 @@ lvyouxianmu/
 | POST | `/api/guides` | 发布攻略 |
 | DELETE | `/api/guides/:id` | 删除攻略 |
 | POST | `/api/guides/:id/like` | 点赞 / 取消点赞 |
+| GET | `/api/guides/:id/comments` | 攻略评论列表（最新在前，含作者信息与图片地址） |
+| POST | `/api/guides/:id/comments` | 发表评论 `{ text, images[] }`（需登录，文字 ≤500 字，图片 ≤9 张） |
+| DELETE | `/api/comments/:id` | 删除自己的评论（同时清理评论图片） |
 | GET | `/api/tags` | 标签与城市聚合 |
 | POST | `/api/route` | `{ stops[], modes[] }` → 按段返回距离、耗时、折线、逐步指引 |
 | GET | `/api/places?keyword=&city=` | 地点联想搜索 |

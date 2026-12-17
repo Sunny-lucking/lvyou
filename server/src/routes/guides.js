@@ -7,6 +7,7 @@ import {
   insertGuide,
   updateGuideStats,
   deleteGuide,
+  deleteCommentsByGuide,
   toggleFavorite,
   getUsers,
   newId,
@@ -235,6 +236,20 @@ guidesApi.delete(
 
     const removed = await deleteGuide(req.params.id);
     if (!removed) return res.status(404).json({ error: '攻略不存在' });
+
+    // 评论一并删除，顺手清理评论里上传的图片
+    const removedComments = await deleteCommentsByGuide(req.params.id).catch(() => []);
+    for (const c of removedComments) {
+      for (const url of c.images || []) {
+        if (typeof url !== 'string' || !url.startsWith('/uploads/')) continue;
+        const file = path.join(UPLOAD_DIR, path.basename(url));
+        try {
+          if (fs.existsSync(file)) fs.unlinkSync(file);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
 
     // 顺手清掉这篇攻略上传的图片，避免 uploads 目录越积越多
     const files = [...(target.images || []), target.cover].filter(Boolean);

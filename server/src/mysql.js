@@ -154,6 +154,17 @@ const SCHEMA = [
     INDEX idx_ai_chats_user_updated (user_id, updated_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS comments (
+    id VARCHAR(64) NOT NULL PRIMARY KEY,
+    guide_id VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    text TEXT NOT NULL,
+    images JSON NOT NULL,
+    created_at VARCHAR(40) NOT NULL,
+    INDEX idx_comments_guide (guide_id, created_at),
+    INDEX idx_comments_user (user_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS app_stats (
     stat_key VARCHAR(64) NOT NULL PRIMARY KEY,
     value JSON NOT NULL

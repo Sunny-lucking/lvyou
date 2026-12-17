@@ -500,6 +500,62 @@ export async function insertMessage(conversationId, message, maxMessages) {
 }
 
 /* ------------------------------------------------------------------ *
+ * 攻略评论（文字 + 图片）
+ * ------------------------------------------------------------------ */
+
+function commentFromRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    guideId: row.guide_id,
+    userId: row.user_id,
+    text: row.text || '',
+    images: fromJson(row.images, []),
+    createdAt: row.created_at,
+  };
+}
+
+export async function getCommentsByGuide(guideId) {
+  const rows = await query(
+    'SELECT * FROM comments WHERE guide_id=? ORDER BY created_at DESC, id DESC',
+    [guideId],
+  );
+  return rows.map(commentFromRow);
+}
+
+export async function getComment(id) {
+  const rows = await query('SELECT * FROM comments WHERE id=? LIMIT 1', [id]);
+  return commentFromRow(rows[0]) || null;
+}
+
+export async function insertComment(comment) {
+  await query(
+    'INSERT INTO comments (id, guide_id, user_id, text, images, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [
+      comment.id,
+      comment.guideId,
+      comment.userId,
+      comment.text || '',
+      toJson(comment.images || [], '[]'),
+      comment.createdAt,
+    ],
+  );
+  return comment;
+}
+
+export async function deleteComment(id) {
+  const result = await query('DELETE FROM comments WHERE id=?', [id]);
+  return result.affectedRows > 0;
+}
+
+/** 删除某篇攻略的全部评论，返回被删的评论（用于顺手清理评论图片文件） */
+export async function deleteCommentsByGuide(guideId) {
+  const rows = await query('SELECT * FROM comments WHERE guide_id=?', [guideId]);
+  if (rows.length) await query('DELETE FROM comments WHERE guide_id=?', [guideId]);
+  return rows.map(commentFromRow);
+}
+
+/* ------------------------------------------------------------------ *
  * AI 聊天记录
  * ------------------------------------------------------------------ */
 

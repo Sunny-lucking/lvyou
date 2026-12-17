@@ -9,6 +9,7 @@ import { isFavorited, requireLogin, setFavorites, auth } from '@/stores/auth';
 import RouteMap from '@/components/RouteMap.vue';
 import LegTimeline from '@/components/LegTimeline.vue';
 import ImageGallery from '@/components/ImageGallery.vue';
+import GuideComments from '@/components/GuideComments.vue';
 import CoverArt from '@/components/CoverArt.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 import AppIcon from '@/components/AppIcon.vue';
@@ -348,6 +349,8 @@ watch(
             分享
           </button>
         </div>
+
+        <GuideComments :key="guide.id" :guide-id="guide.id" />
 
         <div v-if="related.length" class="related">
           <h3>相关攻略</h3>
