@@ -34,6 +34,41 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
 
+/**
+ * 部分 Android WebView / 国产 ROM 对 audio 约束（echoCancellation、noiseSuppression）
+ * 支持不完整，会抛 NotReadableError / TrackStartError。
+ * 这类错误先退回无约束采集，避免把“约束不兼容”误判成“麦克风被占用”。
+ */
+async function openMediaStream(video: boolean): Promise<MediaStream> {
+  const constrained: MediaStreamConstraints = {
+    audio: { echoCancellation: true, noiseSuppression: true },
+    video: video
+      ? {
+          facingMode: { ideal: 'user' },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        }
+      : false,
+  };
+  try {
+    return await navigator.mediaDevices.getUserMedia(constrained);
+  } catch (err) {
+    const e = err as DOMException;
+    const name = e?.name || '';
+    const message = e?.message || '';
+    if (
+      /NotReadableError|TrackStartError|AbortError|OverconstrainedError/i.test(name) ||
+      /could not start|in use|device in use/i.test(message)
+    ) {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: video ? true : false,
+      });
+    }
+    throw err;
+  }
+}
+
 function signalUrl(token: string) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${location.host}/signal?token=${encodeURIComponent(token)}`;
@@ -284,16 +319,7 @@ export class CallClient {
       );
     }
     const wantedStatus = this.status;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
-      video: this.video
-        ? {
-            facingMode: { ideal: 'user' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          }
-        : false,
-    });
+    const stream = await openMediaStream(this.video);
     // 等待授权期间用户已挂断 / 拒绝，立即释放采集设备
     const stillWanted =
       (wantedStatus === 'outgoing' && this.status === 'outgoing') ||

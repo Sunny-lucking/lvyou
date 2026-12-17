@@ -75,7 +75,9 @@ function friendlyError(raw: string, video: boolean, fallback?: string) {
     return video ? '未找到可用的摄像头或麦克风' : '未找到可用的麦克风';
   }
   if (/notreadable|trackstart|could not start|in use/i.test(raw)) {
-    return video ? '摄像头或麦克风被其他应用占用' : '麦克风被其他应用占用';
+    return video
+      ? '摄像头或麦克风启动失败，请关闭占用设备的应用后重试'
+      : '麦克风启动失败，请关闭占用麦克风的应用后重试';
   }
   if (/信令|signaling/i.test(raw)) return '连接未就绪，请稍后重试';
   return raw || fallback || (video ? '视频通话发起失败' : '拨打失败');
