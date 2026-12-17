@@ -10,8 +10,10 @@ import { feedKey, homeFeed } from './stores/homeFeed';
 import { takePendingScroll } from './router';
 
 const route = useRoute();
-// 登录页是全屏的，不显示顶部导航
-const showHeader = computed(() => route.name !== 'login');
+// 登录页和后台页是全屏的，不显示前台导航
+const showHeader = computed(() => route.name !== 'login' && route.name !== 'admin');
+// 后台有自己的独立布局（侧栏/移动标签），不叠加前台的底栏、通话浮层和页脚
+const standalone = computed(() => route.name === 'admin');
 
 /**
  * 新页面插入前执行路由要求的滚动。
@@ -69,11 +71,13 @@ watch(
     </transition>
   </router-view>
 
-  <MobileTabBar />
+  <template v-if="!standalone">
+    <MobileTabBar />
 
-  <CallOverlay />
+    <CallOverlay />
+  </template>
 
-  <footer class="footer">
+  <footer v-if="!standalone" class="footer">
     <div class="container footer-inner">
       <div class="brand">
         <span class="mark">行</span>

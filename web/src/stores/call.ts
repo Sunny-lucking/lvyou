@@ -27,6 +27,14 @@ let timer: number | undefined;
 let endTimer: number | undefined;
 let sdpForIncoming: RTCSessionDescriptionInit | null = null;
 
+/** 最近一次拨号/来电信息，用于权限被拒后一键重试 */
+let lastAttempt: {
+  to: string;
+  peer: CallPeer;
+  video: boolean;
+  direction: 'outgoing' | 'incoming';
+} | null = null;
+
 function startTimer() {
   stopTimer();
   timer = window.setInterval(() => {
@@ -52,9 +60,13 @@ function cancelScheduledReset() {
   endTimer = undefined;
 }
 
+function isPermissionError(raw: string) {
+  return /denied|permission|notallowed/i.test(raw);
+}
+
 /** 把浏览器媒体 / 信令错误翻译成用户能看懂的文案 */
 function friendlyError(raw: string, video: boolean, fallback?: string) {
-  if (/denied|permission|notallowed/i.test(raw)) {
+  if (isPermissionError(raw)) {
     return video
       ? '麦克风或摄像头权限被拒绝，请在浏览器设置里允许'
       : '麦克风权限被拒绝，请在浏览器设置里允许';
@@ -92,6 +104,7 @@ const client = new CallClient({
     callState.localStream = null;
     callState.remoteStream = null;
     callState.errorMsg = '';
+    lastAttempt = { to: peer.id, peer, video, direction: 'incoming' };
     client.setIncomingSdp(sdp);
     // 手机上用震动提醒（若支持）
     try {
@@ -174,11 +187,13 @@ function reset() {
   callState.remoteStream = null;
   callState.errorMsg = '';
   sdpForIncoming = null;
+  lastAttempt = null;
 }
 
 /** 拨号（从会话页顶部按钮触发）；video=true 为视频通话 */
 export function startCall(to: string, peer: CallPeer, video = false) {
   cancelScheduledReset();
+  lastAttempt = { to, peer, video, direction: 'outgoing' };
   // 先立刻切到拨号状态：麦克风/摄像头授权与 SDP 协商可能阻塞数秒，状态页必须先出来
   callState.status = 'outgoing';
   callState.peer = peer;
@@ -214,9 +229,22 @@ export async function acceptCall() {
     callState.remoteStream = null;
     callState.localStream = null;
     callState.cameraOff = false;
-    // 权限失败等原因接听不了：提示停留片刻后自动收起来
-    scheduleReset(2400);
+    // 权限被拒时保留界面，让用户去浏览器设置里允许后点「重新授权并重试」；
+    // 其他失败仍按原逻辑短暂停留后自动收起
+    if (!isPermissionError(raw)) scheduleReset(2400);
   }
+}
+
+/** 权限被拒后，用户去浏览器设置允许了再点这里重试 */
+export async function retryCall() {
+  const last = lastAttempt;
+  if (!last) return;
+  callState.errorMsg = '';
+  if (last.direction === 'incoming' && callState.status === 'incoming') {
+    await acceptCall();
+    return;
+  }
+  startCall(last.to, last.peer, last.video);
 }
 
 /** 拒绝来电 */

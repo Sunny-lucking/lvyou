@@ -220,7 +220,15 @@ export class CallClient {
     } catch (err) {
       // 权限框期间对方已挂断 / 自己已拒绝，静默退出
       if ((err as Error).message === 'CALL_CANCELLED') return false;
-      // 接听失败（如摄像头权限被拒）时告知主叫，避免对面白等到超时
+      const name = (err as DOMException)?.name || '';
+      const permissionDenied =
+        name === 'NotAllowedError' ||
+        name === 'SecurityError' ||
+        /denied|permission|notallowed/i.test((err as Error).message || '');
+      // 权限被拒时保留来电状态与 SDP，让用户可以授权后点「重新授权并重试」；
+      // 主叫侧继续响铃，直到超时或用户主动拒接。
+      if (permissionDenied) throw err;
+      // 其他接听失败告知主叫，避免对面白等到超时
       if (this.peer && this.callId) {
         this.send({ t: 'reject', to: this.peer.id, callId: this.callId });
       }
