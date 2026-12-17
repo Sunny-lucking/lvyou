@@ -83,8 +83,7 @@ watch(
         <span class="mark">行</span>
         <span>培歌行</span>
       </div>
-      <p class="copy">培歌行 · 行天下 —— Vue 3 + Vite · Node/Express · 地图与路线由高德地图提供</p>
-      <p class="tip">未配置高德 Key 时，路线为本地模拟生成的演示数据</p>
+      <p class="copy">© 2026 培歌行 · 行天下. All rights reserved.</p>
     </div>
   </footer>
 </template>
@@ -121,8 +120,7 @@ watch(
   place-items: center;
 }
 
-.copy,
-.tip {
+.copy {
   font-size: 12px;
   color: var(--muted);
 }

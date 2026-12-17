@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { auth } from '@/stores/auth';
+import { unread } from '@/stores/messages';
 import AppIcon from './AppIcon.vue';
 import UserAvatar from './UserAvatar.vue';
 
@@ -10,11 +11,16 @@ const router = useRouter();
 
 const navs = [
   { name: 'home', label: '发现', to: '/' },
-  { name: 'chat', label: 'AI 助手', to: '/chat' },
+  { name: 'chat', label: 'AI 助手', to: '/chat', icon: 'sparkles' },
+  { name: 'messages', label: '消息', to: '/messages', icon: 'chat', badge: true },
 ];
 
 const isActive = (name: string) =>
-  name === 'home' ? route.name === 'home' : route.name === name;
+  name === 'home'
+    ? route.name === 'home'
+    : name === 'messages'
+      ? route.name === 'messages' || route.name === 'thread'
+      : route.name === name;
 
 const isPublish = computed(() => route.name === 'publish');
 // 详情页、发布页在顶栏左侧显示返回按钮（顶栏 sticky，滚动时也能随时返回）
@@ -47,8 +53,9 @@ function goBack() {
           class="nav-item"
           :class="{ active: isActive(n.name) }"
         >
-          <AppIcon v-if="n.name === 'chat'" name="sparkles" :size="15" />
+          <AppIcon v-if="n.icon" :name="n.icon" :size="15" />
           {{ n.label }}
+          <i v-if="n.badge && unread > 0" class="badge">{{ unread > 99 ? '99+' : unread }}</i>
         </RouterLink>
       </nav>
 
@@ -142,6 +149,7 @@ function goBack() {
 }
 
 .nav-item {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -163,6 +171,23 @@ function goBack() {
   color: var(--brand);
   background: var(--brand-soft);
   font-weight: 600;
+}
+
+.badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
 }
 
 .actions {

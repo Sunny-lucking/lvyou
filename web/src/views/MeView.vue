@@ -281,15 +281,7 @@ onMounted(load);
         </RouterLink>
       </div>
 
-      <section class="about">
-        <h2>关于这个演示</h2>
-        <ul>
-          <li>邮箱验证码登录：没有接邮件服务，验证码会直接显示在登录页。</li>
-          <li>发布、收藏都要求登录；登录状态保存在浏览器，有效期 30 天。</li>
-          <li>路线来自高德（真实距离与耗时），底图需要「Web端(JS API)」类型的 Key。</li>
-          <li>AI 助手默认使用内置 Mock 回答，填了 <code>AI_API_KEY</code> 会切换到真实模型。</li>
-        </ul>
-      </section>
+      <footer class="copyright">© 2026 培歌行 · 行天下. All rights reserved.</footer>
 
       <Transition name="toast">
         <div v-if="toast" class="toast">{{ toast }}</div>
@@ -620,51 +612,12 @@ onMounted(load);
   border-radius: 10px;
 }
 
-.about {
-  margin-top: 30px;
-  padding: 16px;
-  border-radius: 14px;
-  background: var(--bg-2);
-  border: 1px solid var(--line);
-}
-
-.about h2 {
-  font-size: 13.5px;
-  font-weight: 700;
-  margin-bottom: 8px;
-}
-
-.about ul {
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.about li {
-  position: relative;
-  padding-left: 12px;
+.copyright {
+  margin-top: 28px;
+  padding-bottom: 8px;
+  text-align: center;
   font-size: 12px;
-  line-height: 1.7;
   color: var(--ink-3);
-}
-
-.about li::before {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 0.75em;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--brand);
-  opacity: 0.5;
-}
-
-.about code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg-3);
 }
 
 .toast {

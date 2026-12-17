@@ -88,10 +88,6 @@ onBeforeUnmount(() => window.clearInterval(timer));
       <h1>登录</h1>
       <p class="sub">用邮箱验证码登录，不用记密码；第一次登录会自动创建账号。</p>
 
-      <p v-if="!appConfig.mailEnabled" class="mode-note">
-        当前是演示模式：没有配置邮件服务，验证码会直接显示在下面，不会发邮件。
-      </p>
-
       <div class="form">
         <label class="field">
           <span>邮箱</span>
@@ -234,17 +230,6 @@ h1 {
   font-size: 13.5px;
   color: var(--ink-3);
   line-height: 1.7;
-}
-
-.mode-note {
-  margin-top: 12px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  background: #fff8ec;
-  border: 1px solid #ffe6c2;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #8a5a12;
 }
 
 .form {
