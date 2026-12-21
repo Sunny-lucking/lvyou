@@ -14,7 +14,11 @@ export interface HomeFeedSnapshot {
 export const homeFeed: { snapshot: HomeFeedSnapshot | null } = { snapshot: null };
 
 export function feedKey(q: unknown, tag: unknown, sort: unknown) {
-  return JSON.stringify([String(q || ''), String(tag || ''), sort === 'new' ? 'new' : 'hot']);
+  return JSON.stringify([
+    String(q || ''),
+    String(tag || ''),
+    sort === 'new' ? 'new' : sort === 'hot' ? 'hot' : 'recommend',
+  ]);
 }
 
 // 只有浏览器后退 / 页面返回按钮（popstate）才恢复快照；

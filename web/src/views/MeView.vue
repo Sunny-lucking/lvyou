@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '@/api/client';
-import type { GuideSummary, UserProfile } from '@/types';
+import type { GuideSummary, UserProfile, ViewedGuide } from '@/types';
 import { compactNumber, relativeTime } from '@/lib/mode';
 import { makeAvatar } from '@/lib/image';
 import { auth, logout } from '@/stores/auth';
@@ -15,12 +15,15 @@ const router = useRouter();
 
 const loading = ref(true);
 const allGuides = ref<GuideSummary[]>([]);
-const tab = ref<'mine' | 'fav'>('mine');
+const tab = ref<'mine' | 'fav' | 'history'>('mine');
 const toast = ref('');
 const confirmLogout = ref(false);
 const confirmDelete = ref<GuideSummary | null>(null);
 const busy = ref(false);
 const myProfile = ref<UserProfile | null>(null);
+const viewed = ref<ViewedGuide[]>([]);
+const historyLoading = ref(false);
+const confirmClearHistory = ref(false);
 
 /* 编辑资料 */
 const editing = ref(false);
@@ -105,7 +108,9 @@ const totalLikes = computed(() =>
   myGuides.value.reduce((sum, g) => sum + (g.stats?.likes || 0), 0),
 );
 
-const list = computed(() => (tab.value === 'mine' ? myGuides.value : favorites.value));
+const list = computed(() =>
+  tab.value === 'mine' ? myGuides.value : tab.value === 'fav' ? favorites.value : viewed.value,
+);
 
 function showToast(msg: string) {
   toast.value = msg;
@@ -126,6 +131,36 @@ async function load() {
     allGuides.value = [];
   }
   loading.value = false;
+}
+
+async function loadHistory() {
+  historyLoading.value = true;
+  try {
+    viewed.value = (await api.viewHistory()).items;
+  } catch {
+    viewed.value = [];
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+async function clearHistory() {
+  busy.value = true;
+  try {
+    await api.clearViewHistory();
+    viewed.value = [];
+    showToast('浏览记录已清空');
+  } catch (err) {
+    showToast((err as Error).message);
+  } finally {
+    busy.value = false;
+    confirmClearHistory.value = false;
+  }
+}
+
+function switchTab(t: 'mine' | 'fav' | 'history') {
+  tab.value = t;
+  if (t === 'history') loadHistory();
 }
 
 async function removeMine(g: GuideSummary) {
@@ -166,7 +201,10 @@ async function doLogout() {
   router.replace('/');
 }
 
-onMounted(load);
+onMounted(() => {
+  load();
+  if (user.value) loadHistory();
+});
 </script>
 
 <template>
@@ -218,70 +256,95 @@ onMounted(load);
       </div>
 
       <div class="tabs">
-        <button class="tab" :class="{ on: tab === 'mine' }" type="button" @click="tab = 'mine'">
+        <button class="tab" :class="{ on: tab === 'mine' }" type="button" @click="switchTab('mine')">
           我的攻略
         </button>
-        <button class="tab" :class="{ on: tab === 'fav' }" type="button" @click="tab = 'fav'">
+        <button class="tab" :class="{ on: tab === 'fav' }" type="button" @click="switchTab('fav')">
           收藏<span v-if="favorites.length" class="count">{{ favorites.length }}</span>
+        </button>
+        <button class="tab" :class="{ on: tab === 'history' }" type="button" @click="switchTab('history')">
+          浏览记录<span v-if="viewed.length" class="count">{{ viewed.length }}</span>
         </button>
       </div>
 
-      <div v-if="loading" class="skeletons">
-        <div v-for="i in 3" :key="i" class="skeleton row-skeleton" />
+      <div class="me-body">
+        <div v-if="loading || (tab === 'history' && historyLoading)" class="skeletons">
+          <div v-for="i in 3" :key="i" class="skeleton row-skeleton" />
+        </div>
+
+        <div v-else-if="!list.length" class="empty">
+          <p class="emoji">{{ tab === 'mine' ? '📝' : tab === 'fav' ? '🔖' : '👀' }}</p>
+          <h3>
+            {{ tab === 'mine' ? '还没有发布过攻略' : tab === 'fav' ? '还没有收藏' : '还没有浏览记录' }}
+          </h3>
+          <p class="muted tiny">
+            {{
+              tab === 'mine'
+                ? '把你走过的路写下来，别人照着就能走。'
+                : tab === 'fav'
+                  ? '在攻略详情页点「收藏」，就会出现在这里。'
+                  : '看过的攻略会出现在这里，方便回头再找。'
+            }}
+          </p>
+          <RouterLink v-if="tab === 'mine'" to="/publish" class="btn btn-primary btn-sm">
+            <AppIcon name="plus" :size="14" /> 发布第一篇
+          </RouterLink>
+          <RouterLink v-else to="/" class="btn btn-primary btn-sm">去逛逛</RouterLink>
+        </div>
+
+        <div v-else>
+          <div v-if="tab === 'history'" class="history-bar">
+            <span>最近浏览 {{ viewed.length }} 篇攻略</span>
+            <button class="clear-btn" type="button" @click="confirmClearHistory = true">
+              <AppIcon name="trash" :size="13" /> 清空
+            </button>
+          </div>
+          <div class="rows">
+            <RouterLink v-for="g in list" :key="g.id" :to="`/guide/${g.id}`" class="row">
+              <span class="thumb">
+                <img v-if="g.cover" :src="g.cover" :alt="g.title" loading="lazy" />
+                <CoverArt v-else :seed="g.id" :scene="g.scene" :ratio="1" />
+              </span>
+
+              <span class="row-body">
+                <span class="row-title">{{ g.title }}</span>
+                <span class="row-meta">
+                  <template v-if="tab === 'history' && 'viewedAt' in g">
+                    {{ g.city }} · {{ relativeTime(g.viewedAt) }}浏览 ·
+                    {{ compactNumber(g.stats.likes) }} 赞
+                  </template>
+                  <template v-else>
+                    {{ g.city }} · {{ relativeTime(g.createdAt) }} ·
+                    {{ compactNumber(g.stats.likes) }} 赞
+                  </template>
+                </span>
+              </span>
+
+              <button
+                v-if="tab === 'mine'"
+                class="row-action"
+                type="button"
+                aria-label="删除"
+                @click.prevent="removeMine(g)"
+              >
+                <AppIcon name="trash" :size="16" />
+              </button>
+              <button
+                v-else-if="tab === 'fav'"
+                class="row-action"
+                type="button"
+                aria-label="取消收藏"
+                @click.prevent="unfavorite(g)"
+              >
+                <AppIcon name="bookmark" :size="16" />
+              </button>
+              <AppIcon v-else class="row-arrow" name="arrow" :size="15" />
+            </RouterLink>
+          </div>
+        </div>
+
+        <footer class="copyright">© 2026 培歌行 · 行天下. All rights reserved.</footer>
       </div>
-
-      <div v-else-if="!list.length" class="empty">
-        <p class="emoji">{{ tab === 'mine' ? '📝' : '🔖' }}</p>
-        <h3>{{ tab === 'mine' ? '还没有发布过攻略' : '还没有收藏' }}</h3>
-        <p class="muted tiny">
-          {{
-            tab === 'mine'
-              ? '把你走过的路写下来，别人照着就能走。'
-              : '在攻略详情页点「收藏」，就会出现在这里。'
-          }}
-        </p>
-        <RouterLink v-if="tab === 'mine'" to="/publish" class="btn btn-primary btn-sm">
-          <AppIcon name="plus" :size="14" /> 发布第一篇
-        </RouterLink>
-        <RouterLink v-else to="/" class="btn btn-primary btn-sm">去逛逛</RouterLink>
-      </div>
-
-      <div v-else class="rows">
-        <RouterLink v-for="g in list" :key="g.id" :to="`/guide/${g.id}`" class="row">
-          <span class="thumb">
-            <img v-if="g.cover" :src="g.cover" :alt="g.title" loading="lazy" />
-            <CoverArt v-else :seed="g.id" :scene="g.scene" :ratio="1" />
-          </span>
-
-          <span class="row-body">
-            <span class="row-title">{{ g.title }}</span>
-            <span class="row-meta">
-              {{ g.city }} · {{ relativeTime(g.createdAt) }} · {{ compactNumber(g.stats.likes) }} 赞
-            </span>
-          </span>
-
-          <button
-            v-if="tab === 'mine'"
-            class="row-action"
-            type="button"
-            aria-label="删除"
-            @click.prevent="removeMine(g)"
-          >
-            <AppIcon name="trash" :size="16" />
-          </button>
-          <button
-            v-else
-            class="row-action"
-            type="button"
-            aria-label="取消收藏"
-            @click.prevent="unfavorite(g)"
-          >
-            <AppIcon name="bookmark" :size="16" />
-          </button>
-        </RouterLink>
-      </div>
-
-      <footer class="copyright">© 2026 培歌行 · 行天下. All rights reserved.</footer>
 
       <Transition name="toast">
         <div v-if="toast" class="toast">{{ toast }}</div>
@@ -366,13 +429,52 @@ onMounted(load);
         @cancel="confirmDelete = null"
         @confirm="doRemove"
       />
+
+      <ConfirmDialog
+        :open="confirmClearHistory"
+        title="清空浏览记录"
+        message="清空后不再显示这些浏览足迹，攻略本身不受影响。"
+        confirm-text="清空"
+        danger
+        @cancel="confirmClearHistory = false"
+        @confirm="clearHistory"
+      />
     </div>
   </div>
 </template>
 
 <style scoped>
+/* 个人页固定在头部与底栏之间，只有列表区域滚动，头和 Tab 保持不动 */
+.page.me {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: calc(100dvh - var(--header-h));
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
 .narrow {
+  width: 100%;
   max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.me-head,
+.stats,
+.tabs {
+  flex: none;
+}
+
+.me-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .me-head {
@@ -451,6 +553,7 @@ onMounted(load);
   gap: 2px;
   padding: 2px 0;
   border-radius: 10px;
+  line-height: 1.4;
 }
 
 .stat.link:active {
@@ -510,6 +613,30 @@ onMounted(load);
   height: 3px;
   border-radius: 2px;
   background: var(--brand);
+}
+
+.history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 2px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.clear-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.clear-btn:hover {
+  background: var(--brand-soft);
+  color: var(--brand);
 }
 
 .rows {
@@ -582,6 +709,12 @@ onMounted(load);
   color: var(--brand);
 }
 
+.row-arrow {
+  flex: none;
+  color: var(--ink-3);
+  opacity: 0.7;
+}
+
 .empty {
   display: flex;
   flex-direction: column;
@@ -633,11 +766,13 @@ onMounted(load);
   z-index: 90;
 }
 
-@media (min-width: 641px) {
-  .me {
-    padding-bottom: 60px;
+@media (max-width: 640px) {
+  .page.me {
+    height: calc(100dvh - var(--header-h) - var(--tab-h) - env(safe-area-inset-bottom));
   }
+}
 
+@media (min-width: 641px) {
   .toast {
     bottom: 40px;
   }

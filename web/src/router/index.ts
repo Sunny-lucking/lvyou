@@ -46,6 +46,22 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     { path: '/chat', name: 'chat', component: () => import('@/views/ChatView.vue') },
+    { path: '/explore', name: 'explore', component: () => import('@/views/ExploreView.vue') },
+    {
+      path: '/games/undercover',
+      name: 'undercover',
+      component: () => import('@/views/UndercoverView.vue'),
+    },
+    {
+      path: '/news',
+      name: 'news',
+      component: () => import('@/views/NewsView.vue'),
+    },
+    {
+      path: '/news/:id',
+      name: 'news-detail',
+      component: () => import('@/views/NewsView.vue'),
+    },
     {
       path: '/me',
       name: 'me',

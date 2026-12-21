@@ -175,6 +175,10 @@ watch(
             <b>{{ profile.stats.guides }}</b>
             <span>攻略</span>
           </button>
+          <div class="stat">
+            <b>{{ compactNumber(profile.stats.likes) }}</b>
+            <span>获赞</span>
+          </div>
           <button class="stat" type="button" @click="openTab('followers')">
             <b>{{ compactNumber(profile.stats.followers) }}</b>
             <span>粉丝</span>
@@ -183,10 +187,6 @@ watch(
             <b>{{ compactNumber(profile.stats.following) }}</b>
             <span>关注</span>
           </button>
-          <div class="stat">
-            <b>{{ compactNumber(profile.stats.likes) }}</b>
-            <span>获赞</span>
-          </div>
         </div>
 
         <div class="tabs">
@@ -402,6 +402,7 @@ watch(
   gap: 2px;
   padding: 4px 0;
   border-radius: 10px;
+  line-height: 1.4;
 }
 
 .stat:active {
