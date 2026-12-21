@@ -61,6 +61,8 @@ const initial = computed(() => (props.guide.author?.name || '旅').slice(0, 1));
         <span v-if="guide.city" class="tag city">{{ guide.city }}</span>
       </div>
 
+      <div v-if="guide.reason" class="reason">✦ {{ guide.reason }}</div>
+
       <div class="foot">
         <div class="author">
           <UserAvatar
@@ -183,6 +185,17 @@ const initial = computed(() => (props.guide.author?.name || '旅').slice(0, 1));
 .tag.city {
   color: var(--brand);
   background: var(--brand-soft);
+}
+
+.reason {
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--brand);
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .foot {

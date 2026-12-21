@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { readDb, toggleFollow } from '../db.js';
+import { readDb, toggleFollow, recordEvent } from '../db.js';
 import { requireAuth } from '../lib/auth.js';
 import { findUser, publicCard, profileOf } from '../lib/users.js';
 import { asyncRoute } from '../lib/async-route.js';
@@ -30,6 +30,11 @@ usersApi.post(
     const on = req.body?.on !== false;
     const result = await toggleFollow(req.user.id, targetId, on);
     if (!result) return res.status(404).json({ error: '用户不存在' });
+    if (on) {
+      recordEvent(req.user.id, 'follow', { value: targetId }).catch((err) =>
+        console.error('[recommend] 关注埋点失败:', err.message),
+      );
+    }
     res.json(result);
   }),
 );

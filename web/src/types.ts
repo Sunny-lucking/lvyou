@@ -125,6 +125,13 @@ export interface GuideSummary {
   bestSeason?: string;
   route: { mode: TravelMode; modes?: TravelMode[] | null; stopCount: number } | null;
   createdAt: string;
+  /** 推荐流里的推荐理由；热门/最新排序下为空 */
+  reason?: string;
+}
+
+/** 浏览记录条目：攻略摘要 + 最近浏览时间 */
+export interface ViewedGuide extends Omit<GuideSummary, 'reason'> {
+  viewedAt: string;
 }
 
 export interface Guide extends Omit<GuideSummary, 'route'> {

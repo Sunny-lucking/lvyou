@@ -172,6 +172,18 @@ const SCHEMA = [
     stat_key VARCHAR(64) NOT NULL PRIMARY KEY,
     value JSON NOT NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // 推荐系统的用户行为埋点：浏览/点赞/收藏/评论/搜索/标签/关注
+  `CREATE TABLE IF NOT EXISTS user_events (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    guide_id VARCHAR(64) NULL,
+    type VARCHAR(32) NOT NULL,
+    value VARCHAR(128) NULL,
+    created_at VARCHAR(40) NOT NULL,
+    INDEX idx_user_events_user_type (user_id, type, id),
+    INDEX idx_user_events_guide (guide_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 /** 增量列变更（对已存在的旧表补齐新列，重复执行安全） */

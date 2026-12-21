@@ -621,3 +621,72 @@ export async function deleteAiChat(userId, id) {
   const result = await query('DELETE FROM ai_chats WHERE id=? AND user_id=?', [id, userId]);
   return result.affectedRows > 0;
 }
+
+/* ------------------------------------------------------------------ *
+ * 推荐行为埋点
+ * ------------------------------------------------------------------ */
+
+/** 记录一次用户行为（未登录用户不记录） */
+export async function recordEvent(userId, type, { guideId = null, value = null } = {}) {
+  if (!userId) return false;
+  await query(
+    'INSERT INTO user_events (user_id, guide_id, type, value, created_at) VALUES (?, ?, ?, ?, ?)',
+    [
+      userId,
+      guideId ? String(guideId).slice(0, 64) : null,
+      String(type).slice(0, 32),
+      value === null || value === undefined ? null : String(value).slice(0, 128),
+      new Date().toISOString(),
+    ],
+  );
+  return true;
+}
+
+/** 读取用户最近的行为，用于构建兴趣画像 */
+export async function getRecentEvents(userId, limit = 500) {
+  if (!userId) return [];
+  const rows = await query(
+    'SELECT user_id, guide_id, type, value, created_at FROM user_events WHERE user_id=? ORDER BY id DESC LIMIT ?',
+    [userId, Math.min(1000, Math.max(1, Number(limit) || 500))],
+  );
+  return rows.map((row) => ({
+    userId: row.user_id,
+    guideId: row.guide_id || null,
+    type: row.type,
+    value: row.value || null,
+    createdAt: row.created_at,
+  }));
+}
+
+/** 浏览历史：按攻略去重，保留每篇最近一次浏览时间 */
+export async function getViewHistory(userId, limit = 100) {
+  if (!userId) return [];
+  const rows = await query(
+    `SELECT guide_id, MAX(created_at) AS viewed_at
+       FROM user_events
+      WHERE user_id=? AND type='view' AND guide_id IS NOT NULL
+      GROUP BY guide_id
+      ORDER BY viewed_at DESC
+      LIMIT ?`,
+    [userId, Math.min(500, Math.max(1, Number(limit) || 100))],
+  );
+  return rows
+    .filter((row) => row.guide_id)
+    .map((row) => ({ guideId: row.guide_id, viewedAt: row.viewed_at }));
+}
+
+/** 清空某用户的浏览记录 */
+export async function clearViewHistory(userId) {
+  if (!userId) return 0;
+  const result = await query(
+    "DELETE FROM user_events WHERE user_id=? AND type='view'",
+    [userId],
+  );
+  return result.affectedRows || 0;
+}
+
+/** 每篇攻略的评论数，作为热度信号之一 */
+export async function getCommentCounts() {
+  const rows = await query('SELECT guide_id, COUNT(*) AS n FROM comments GROUP BY guide_id');
+  return Object.fromEntries(rows.map((row) => [row.guide_id, Number(row.n) || 0]));
+}

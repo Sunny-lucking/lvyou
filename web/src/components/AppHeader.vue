@@ -5,6 +5,7 @@ import { auth } from '@/stores/auth';
 import { unread } from '@/stores/messages';
 import AppIcon from './AppIcon.vue';
 import UserAvatar from './UserAvatar.vue';
+import ExploreMenu from './ExploreMenu.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -60,6 +61,8 @@ function goBack() {
       </nav>
 
       <div class="actions">
+        <ExploreMenu />
+
         <RouterLink to="/publish" class="btn btn-primary btn-sm publish-btn" :class="{ 'is-here': isPublish }">
           <AppIcon name="plus" :size="15" />
           <span>发布攻略</span>

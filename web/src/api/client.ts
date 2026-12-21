@@ -15,6 +15,7 @@ import type {
   ChatSummary,
   ChatRecord,
   ChatMessage,
+  ViewedGuide,
 } from '@/types';
 
 const BASE = import.meta.env.VITE_API_BASE || '';
@@ -102,6 +103,22 @@ export const api = {
     }>(`/api/guides${qs(params)}`),
 
   guide: (id: string) => request<Guide>(`/api/guides/${id}`),
+
+  /** 推荐画像埋点：未登录时后端会忽略，不影响普通访问 */
+  trackEvent: (type: string, value?: string, guideId?: string) =>
+    request<{ ok: boolean }>('/api/recommend/event', {
+      method: 'POST',
+      body: JSON.stringify({ type, value, guideId }),
+    }),
+
+  /** 浏览记录（按攻略去重，最近浏览在前） */
+  viewHistory: () =>
+    request<{ items: ViewedGuide[] }>('/api/recommend/history'),
+
+  clearViewHistory: () =>
+    request<{ ok: boolean; removed: number }>('/api/recommend/history', {
+      method: 'DELETE',
+    }),
 
   createGuide: (payload: Record<string, unknown>) =>
     request<Guide>('/api/guides', { method: 'POST', body: JSON.stringify(payload) }),

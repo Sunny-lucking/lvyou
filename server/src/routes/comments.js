@@ -8,6 +8,7 @@ import {
   insertComment,
   getComment,
   deleteCommentTree,
+  recordEvent,
   newId,
   UPLOAD_DIR,
 } from '../db.js';
@@ -167,6 +168,9 @@ commentsApi.post(
       createdAt: new Date().toISOString(),
     };
     await insertComment(comment);
+    recordEvent(req.user.id, 'comment', { guideId: guide.id }).catch((err) =>
+      console.error('[recommend] 评论埋点失败:', err.message),
+    );
 
     const users = await getUsers();
     const userMap = new Map(users.map((u) => [u.id, u]));

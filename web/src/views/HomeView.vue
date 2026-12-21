@@ -6,6 +6,7 @@ import type { GuideSummary } from '@/types';
 import GuideCard from '@/components/GuideCard.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { consumeBrowserBack, feedKey, homeFeed } from '@/stores/homeFeed';
+import { auth } from '@/stores/auth';
 
 const PAGE_SIZE = 12;
 
@@ -35,7 +36,7 @@ const sentinel = ref<HTMLElement | null>(null);
 
 const keyword = ref('');
 const activeTag = ref('');
-const sort = ref<'hot' | 'new'>('hot');
+const sort = ref<'recommend' | 'hot' | 'new'>('recommend');
 syncFromQuery();
 
 const HOT = ['大理', '成都', '重庆夜景', '西湖', '青海湖'];
@@ -57,7 +58,8 @@ function updateColumnCount() {
 function syncFromQuery() {
   keyword.value = String(route.query.q || '');
   activeTag.value = String(route.query.tag || '');
-  sort.value = route.query.sort === 'new' ? 'new' : 'hot';
+  sort.value =
+    route.query.sort === 'hot' ? 'hot' : route.query.sort === 'new' ? 'new' : 'recommend';
 }
 
 function filters() {
@@ -141,20 +143,30 @@ function applyQuery(patch: Record<string, string | undefined>) {
   router.push({ path: '/', query: { ...route.query, ...patch } });
 }
 
+/** 搜索与标签点击是重要的兴趣信号；未登录时接口会忽略 */
+function trackInterest(type: 'search' | 'tag', value: string) {
+  if (!auth.user || !value) return;
+  void api.trackEvent(type, value).catch(() => {});
+}
+
 function submitSearch() {
-  applyQuery({ q: keyword.value.trim() || undefined });
+  const q = keyword.value.trim();
+  trackInterest('search', q);
+  applyQuery({ q: q || undefined });
 }
 
 function search(k: string) {
   keyword.value = '';
+  trackInterest('search', k);
   applyQuery({ q: k, tag: undefined });
 }
 
 function pickTag(tag: string) {
+  trackInterest('tag', tag);
   applyQuery({ tag: tag || undefined });
 }
 
-function setSort(v: 'hot' | 'new') {
+function setSort(v: 'recommend' | 'hot' | 'new') {
   applyQuery({ sort: v });
 }
 
@@ -275,6 +287,14 @@ watch(
           <!-- 手机上把排序并进这一行，放在最前面，一眼能看到 -->
           <button
             class="chip sort-chip"
+            :class="{ active: sort === 'recommend' }"
+            type="button"
+            @click="setSort('recommend')"
+          >
+            推荐
+          </button>
+          <button
+            class="chip sort-chip"
             :class="{ active: sort === 'hot' }"
             type="button"
             @click="setSort('hot')"
@@ -305,6 +325,15 @@ watch(
         </div>
 
         <div class="sort">
+          <button
+            class="sort-btn"
+            :class="{ on: sort === 'recommend' }"
+            type="button"
+            @click="setSort('recommend')"
+          >
+            推荐
+          </button>
+          <span class="sep" />
           <button class="sort-btn" :class="{ on: sort === 'hot' }" type="button" @click="setSort('hot')">
             最热
           </button>

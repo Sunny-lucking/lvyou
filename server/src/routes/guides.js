@@ -10,10 +10,14 @@ import {
   deleteCommentsByGuide,
   toggleFavorite,
   getUsers,
+  getRecentEvents,
+  getCommentCounts,
+  recordEvent,
   newId,
   UPLOAD_DIR,
 } from '../db.js';
 import { MODE_META } from '../lib/geo.js';
+import { rankGuides } from '../lib/recommend.js';
 import { requireAuth } from '../lib/auth.js';
 import { asyncRoute } from '../lib/async-route.js';
 
@@ -41,6 +45,7 @@ const summary = (g) => ({
       }
     : null,
   createdAt: g.createdAt,
+  ...(g.reason ? { reason: g.reason } : {}),
 });
 
 /** 作者信息以用户表为准，改了昵称/头像后旧攻略也跟着变 */
@@ -86,11 +91,25 @@ guidesApi.get(
     if (city) list = list.filter((g) => g.city === city);
     if (author) list = list.filter((g) => (g.author?.id || g.authorId) === author);
 
-    list.sort((a, b) =>
-      sort === 'new'
-        ? new Date(b.createdAt) - new Date(a.createdAt)
-        : heat(b) - heat(a),
-    );
+    if (sort === 'recommend') {
+      const [events, commentCounts] = await Promise.all([
+        getRecentEvents(req.user?.id),
+        getCommentCounts(),
+      ]);
+      list = rankGuides({
+        guides: list,
+        user: req.user || null,
+        events,
+        commentCounts,
+        limit: Math.max(1, Number(req.query.limit) || 12),
+      });
+    } else {
+      list.sort((a, b) =>
+        sort === 'new'
+          ? new Date(b.createdAt) - new Date(a.createdAt)
+          : heat(b) - heat(a),
+      );
+    }
 
     const total = list.length;
     const limit = Math.max(0, Number(req.query.limit) || 0);
@@ -120,6 +139,13 @@ guidesApi.get(
     updateGuideStats(req.params.id, {
       views: (guide.stats?.views || 0) + 1,
     }).catch((err) => console.error('[guides] 浏览量更新失败:', err.message));
+
+    // 登录用户的浏览行为进入推荐画像
+    if (req.user) {
+      recordEvent(req.user.id, 'view', { guideId: guide.id }).catch((err) =>
+        console.error('[recommend] 浏览埋点失败:', err.message),
+      );
+    }
   }),
 );
 
@@ -206,6 +232,11 @@ guidesApi.post(
       likes: Math.max(0, (guide.stats?.likes || 0) + delta),
     });
     if (!stats) return res.status(404).json({ error: '攻略不存在' });
+    if (req.user && delta > 0) {
+      recordEvent(req.user.id, 'like', { guideId: guide.id }).catch((err) =>
+        console.error('[recommend] 点赞埋点失败:', err.message),
+      );
+    }
     res.json({ stats });
   }),
 );
@@ -220,6 +251,11 @@ guidesApi.post(
     if (!guide) return res.status(404).json({ error: '攻略不存在' });
 
     const favorites = await toggleFavorite(req.user.id, guide.id, on);
+    if (on) {
+      recordEvent(req.user.id, 'favorite', { guideId: guide.id }).catch((err) =>
+        console.error('[recommend] 收藏埋点失败:', err.message),
+      );
+    }
     res.json({ favorites: favorites || [] });
   }),
 );
