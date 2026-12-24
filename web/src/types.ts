@@ -287,7 +287,28 @@ export interface AttractionFacets {
   categories: { key: string; label: string; count: number }[];
   provinces: { name: string; count: number }[];
   levels: { key: string; count: number }[];
-  cities: { province: string; name: string; count: number }[];
+  cities: { province: string; name: string; prefecture?: string; count: number }[];
+  prefectures: { province: string; name: string; count: number }[];
+}
+
+/** 景点地区树：省 → 地级市 → 景点数量 */
+export interface AttractionRegionPref {
+  name: string;
+  count: number;
+  cities: { name: string; count: number }[];
+  /** 仅在筛选结果总量 ≤ 300 且请求 include=items 时返回 */
+  items?: Attraction[];
+}
+
+export interface AttractionRegionProvince {
+  name: string;
+  count: number;
+  prefectures: AttractionRegionPref[];
+}
+
+export interface AttractionRegions {
+  total: number;
+  provinces: AttractionRegionProvince[];
 }
 
 export interface AttractionMark {

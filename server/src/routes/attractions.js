@@ -3,6 +3,13 @@ import { query } from '../mysql.js';
 import { CONFIG } from '../config.js';
 import { requireAuth } from '../lib/auth.js';
 import { asyncRoute } from '../lib/async-route.js';
+import {
+  PROVINCE_DIRECT_LABEL,
+  allDirectCities,
+  directCitiesOf,
+  isProvinceDirectLabel,
+  prefectureOf,
+} from '../lib/prefecture-map.js';
 
 export const attractionsApi = Router();
 
@@ -84,7 +91,22 @@ function buildWhere(q) {
     params.push(like, like, like, like, like, like);
   }
   if (q.province) { where.push('a.province = ?'); params.push(String(q.province)); }
-  if (q.city) { where.push('a.city = ?'); params.push(String(q.city)); }
+  if (q.city) {
+    const city = String(q.city);
+    if (isProvinceDirectLabel(city)) {
+      // 「省直辖县级行政区划」按该省下辖的省直辖县级单位展开
+      const list = q.province ? directCitiesOf(q.province) : allDirectCities();
+      if (list.length) {
+        where.push(`a.city IN (${list.map(() => '?').join(',')})`);
+        params.push(...list);
+      } else {
+        where.push('1 = 0');
+      }
+    } else {
+      where.push('a.city = ?');
+      params.push(city);
+    }
+  }
   if (q.category) { where.push('a.category = ?'); params.push(String(q.category)); }
   if (q.level) { where.push('a.level = ?'); params.push(String(q.level)); }
   if (q.bbox) {
@@ -139,13 +161,97 @@ attractionsApi.get(
       query('SELECT province, city, COUNT(*) n FROM attractions GROUP BY province, city ORDER BY n DESC'),
       query('SELECT COUNT(*) n FROM attractions'),
     ]);
+    // 城市按地级市归并（省直辖县级单位合并为「省直辖县级行政区划」）
+    const prefAgg = new Map();
+    for (const r of cityRows) {
+      const province = r.province || '其他';
+      const name = prefectureOf(province, r.city);
+      const key = `${province}\u0000${name}`;
+      const hit = prefAgg.get(key);
+      if (hit) hit.count += Number(r.n) || 0;
+      else prefAgg.set(key, { province, name, count: Number(r.n) || 0 });
+    }
+    const prefectures = [...prefAgg.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'));
     res.json({
       total: Number(totalRow?.n || 0),
       categories: categoryRows.map((r) => ({ key: r.category_key, label: CATEGORY_LABELS[r.category_key] || '其他景点', count: Number(r.n) })),
       provinces: provinceRows.map((r) => ({ name: r.name, count: Number(r.n) })),
       levels: levelRows.map((r) => ({ key: r.level_key, count: Number(r.n) })),
-      cities: cityRows.map((r) => ({ province: r.province, name: r.city, count: Number(r.n) })),
+      cities: cityRows.map((r) => ({ province: r.province, name: r.city, prefecture: prefectureOf(r.province, r.city), count: Number(r.n) })),
+      prefectures,
     });
+  }),
+);
+
+/** 景点地区树：省 → 地级市 → 景点数量（按当前筛选统计）；总量 ≤ 300 且 include=items 时附带各分组景点 */
+attractionsApi.get(
+  '/attractions/regions',
+  asyncRoute(async (req, res) => {
+    const { clause, params } = buildWhere(req.query);
+    const rows = await query(
+      `SELECT a.province, a.city, COUNT(*) n FROM attractions a WHERE ${clause} GROUP BY a.province, a.city ORDER BY n DESC`,
+      params,
+    );
+
+    let total = 0;
+    const provMap = new Map();
+    for (const r of rows) {
+      const count = Number(r.n) || 0;
+      total += count;
+      const pName = r.province || '其他';
+      if (!provMap.has(pName)) provMap.set(pName, { name: pName, count: 0, prefMap: new Map() });
+      const prov = provMap.get(pName);
+      prov.count += count;
+      const prefName = prefectureOf(pName, r.city);
+      if (!prov.prefMap.has(prefName)) prov.prefMap.set(prefName, { name: prefName, count: 0, cities: [] });
+      const pref = prov.prefMap.get(prefName);
+      pref.count += count;
+      pref.cities.push({ name: r.city || pName, count });
+    }
+
+    const byCount = (a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN');
+    const provinces = [...provMap.values()]
+      .map((prov) => ({
+        name: prov.name,
+        count: prov.count,
+        prefectures: [...prov.prefMap.values()]
+          .map((pref) => ({ ...pref, cities: pref.cities.sort(byCount) }))
+          .sort((a, b) => {
+            // 省直辖县级行政区划排在最后，其余按景点数倒序
+            const ad = a.name === PROVINCE_DIRECT_LABEL ? 1 : 0;
+            const bd = b.name === PROVINCE_DIRECT_LABEL ? 1 : 0;
+            return ad - bd || byCount(a, b);
+          }),
+      }))
+      .sort(byCount);
+
+    const includeItems = String(req.query.include || '').includes('items');
+    if (includeItems && total > 0 && total <= 300) {
+      const sortMap = {
+        heat: 'a.heat_score DESC, a.rating DESC, a.id ASC',
+        rating: 'a.rating DESC, a.heat_score DESC, a.id ASC',
+        name: 'a.name ASC',
+      };
+      const order = sortMap[String(req.query.sort || 'heat')] || sortMap.heat;
+      const itemRows = await query(
+        `SELECT ${SELECT_FIELDS} ${FROM_JOIN} WHERE ${clause} ORDER BY ${order} LIMIT 300`,
+        params,
+      );
+      const prefByKey = new Map();
+      for (const prov of provinces) {
+        for (const pref of prov.prefectures) {
+          pref.items = [];
+          prefByKey.set(`${prov.name}\u0000${pref.name}`, pref);
+        }
+      }
+      for (const row of itemRows) {
+        const pName = row.province || '其他';
+        const pref = prefByKey.get(`${pName}\u0000${prefectureOf(pName, row.city)}`);
+        if (pref) pref.items.push(attractionFromRow(row));
+      }
+    }
+
+    res.json({ total, provinces });
   }),
 );
 

@@ -20,6 +20,7 @@ import type {
   Attraction,
   AttractionFacets,
   AttractionMark,
+  AttractionRegions,
 } from '@/types';
 
 const BASE = import.meta.env.VITE_API_BASE || '';
@@ -193,6 +194,19 @@ export const api = {
     ),
 
   attractionFacets: () => request<AttractionFacets>('/api/attractions/facets'),
+
+  /** 景点地区树（省 → 地级市），按当前筛选统计；include=items 且总量 ≤ 300 时附带分组景点 */
+  attractionRegions: (
+    params: {
+      q?: string;
+      province?: string;
+      city?: string;
+      category?: string;
+      level?: string;
+      sort?: string;
+      include?: string;
+    } = {},
+  ) => request<AttractionRegions>(`/api/attractions/regions${qs(params)}`),
 
   attractionDetail: (id: string) =>
     request<{

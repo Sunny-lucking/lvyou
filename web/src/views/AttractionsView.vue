@@ -1,30 +1,45 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/client';
-import type { Attraction, AttractionFacets } from '@/types';
+import type { Attraction, AttractionFacets, AttractionRegionPref, AttractionRegionProvince } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
-import CoverArt from '@/components/CoverArt.vue';
+import AttractionCard from '@/components/AttractionCard.vue';
 import DiscoverSwitch from '@/components/DiscoverSwitch.vue';
 import AttractionMap from '@/components/AttractionMap.vue';
 
 const PAGE_SIZE = 24;
+const DIRECT_LABEL = '省直辖县级行政区划';
 const route = useRoute();
 const router = useRouter();
 
-const items = ref<Attraction[]>([]);
+interface GroupState {
+  items: Attraction[];
+  total: number;
+  hasMore: boolean;
+  loaded: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string;
+}
+
+const regions = ref<AttractionRegionProvince[]>([]);
+const onlineItems = ref<Attraction[]>([]);
 const facets = ref<AttractionFacets | null>(null);
 const total = ref(0);
-const hasMore = ref(false);
 const loading = ref(true);
-const loadingMore = ref(false);
 const error = ref('');
 const onlineNotice = ref('');
 const viewMode = ref<'list' | 'map'>('list');
 const filterOpen = ref(false);
 const activeId = ref('');
 const selected = ref<Attraction | null>(null);
-const sentinel = ref<HTMLElement | null>(null);
+
+/** 树：展开的省份 / 地级市，以及每个地级市分组已加载的景点 */
+const expandedProvinces = reactive(new Set<string>());
+const expandedPrefs = reactive(new Set<string>());
+const groups = reactive<Record<string, GroupState>>({});
+const expandBusy = ref(false);
 
 const keyword = ref('');
 const province = ref('');
@@ -48,9 +63,31 @@ const QUICK_CATEGORIES = [
 
 const hasFilter = computed(() => Boolean(keyword.value || province.value || city.value || category.value || level.value));
 
-const citiesOfProvince = computed(() =>
-  (facets.value?.cities || []).filter((c) => !province.value || c.province === province.value),
+const prefecturesOfProvince = computed(() =>
+  (facets.value?.prefectures || []).filter((c) => !province.value || c.province === province.value),
 );
+
+const prefKey = (prov: string, pref: string) => `${prov}||${pref}`;
+
+function groupOf(prov: string, pref: string): GroupState | undefined {
+  return groups[prefKey(prov, pref)];
+}
+
+/** 地图上显示的景点：当前展开的地级市分组里已加载的景点 */
+const mapItems = computed<Attraction[]>(() => {
+  if (onlineItems.value.length) return onlineItems.value;
+  const out: Attraction[] = [];
+  for (const p of regions.value) {
+    if (!expandedProvinces.has(p.name)) continue;
+    for (const pf of p.prefectures) {
+      const key = prefKey(p.name, pf.name);
+      if (!expandedPrefs.has(key)) continue;
+      const g = groups[key];
+      if (g?.loaded) out.push(...g.items);
+    }
+  }
+  return out;
+});
 
 function syncFromQuery() {
   keyword.value = String(route.query.q || '');
@@ -64,7 +101,7 @@ function syncFromQuery() {
 }
 
 let skipRouteWatch = false;
-function applyQuery(patch: Record<string, string | undefined>, reset = true) {
+function applyQuery(patch: Record<string, string | undefined>) {
   const q: Record<string, string> = {};
   const merged = {
     q: keyword.value, province: province.value, city: city.value,
@@ -77,69 +114,242 @@ function applyQuery(patch: Record<string, string | undefined>, reset = true) {
   skipRouteWatch = true;
   router.replace({ path: '/attractions', query: q });
   syncFromQuery();
-  if (reset) load(true);
+  load();
   nextTick(() => { skipRouteWatch = false; });
 }
 
-function params(offset: number) {
-  return {
-    q: keyword.value.trim() || undefined,
-    province: province.value || undefined,
-    city: city.value || undefined,
-    category: category.value || undefined,
-    level: level.value || undefined,
-    sort: sort.value,
-    limit: viewMode.value === 'map' ? 180 : PAGE_SIZE,
-    offset,
-  };
+function clearAll() {
+  applyQuery({ q: undefined, province: undefined, city: undefined, category: undefined, level: undefined });
 }
 
-async function load(reset = true) {
-  if (reset) {
-    loading.value = true;
-    onlineNotice.value = '';
-  } else {
-    if (loadingMore.value || !hasMore.value) return;
-    loadingMore.value = true;
+function clearGroups() {
+  for (const k of Object.keys(groups)) delete groups[k];
+  expandedProvinces.clear();
+  expandedPrefs.clear();
+}
+
+function ensureGroup(key: string): GroupState {
+  if (!groups[key]) {
+    groups[key] = { items: [], total: 0, hasMore: false, loaded: false, loading: false, loadingMore: false, error: '' };
   }
-  error.value = '';
+  return groups[key];
+}
+
+/** 拉取某个地级市分组时用的 city 参数（兼容旧链接里直接带县级市名，如 仙桃市） */
+function groupCityParam(pf: AttractionRegionPref) {
+  if (city.value && city.value !== pf.name && pf.cities.length === 1 && pf.cities[0].name === city.value) {
+    return city.value;
+  }
+  return pf.name;
+}
+
+async function loadGroup(p: AttractionRegionProvince, pf: AttractionRegionPref, more = false) {
+  const key = prefKey(p.name, pf.name);
+  const g = ensureGroup(key);
+  if (g.loading || (more && g.loadingMore)) return;
+  if (!more && g.loaded) return;
+  if (more && !g.hasMore) return;
+  if (more) g.loadingMore = true;
+  else {
+    g.loading = true;
+    g.error = '';
+  }
   try {
-    const res = await api.attractions(params(reset ? 0 : items.value.length));
-    items.value = reset ? res.items : [...items.value, ...res.items];
+    const res = await api.attractions({
+      q: keyword.value.trim() || undefined,
+      province: p.name,
+      city: groupCityParam(pf),
+      category: category.value || undefined,
+      level: level.value || undefined,
+      sort: sort.value,
+      limit: PAGE_SIZE,
+      offset: more ? g.items.length : 0,
+    });
+    if (groups[key] !== g) return;
+    g.items = more ? [...g.items, ...res.items] : res.items;
+    g.total = res.total;
+    g.hasMore = res.hasMore;
+    g.loaded = true;
+    syncSelection();
+  } catch (err) {
+    if (groups[key] !== g) return;
+    g.error = (err as Error).message || '加载失败';
+  } finally {
+    g.loading = false;
+    g.loadingMore = false;
+  }
+}
+
+function syncSelection() {
+  const list = mapItems.value;
+  const cur = list.find((a) => a.id === activeId.value) || list[0] || null;
+  selected.value = cur;
+  activeId.value = cur?.id || '';
+}
+
+function toggleProvince(name: string) {
+  if (expandedProvinces.has(name)) expandedProvinces.delete(name);
+  else expandedProvinces.add(name);
+  syncSelection();
+}
+
+async function togglePref(p: AttractionRegionProvince, pf: AttractionRegionPref) {
+  const key = prefKey(p.name, pf.name);
+  if (expandedPrefs.has(key)) {
+    expandedPrefs.delete(key);
+    syncSelection();
+  } else {
+    expandedPrefs.add(key);
+    await loadGroup(p, pf, false);
+    syncSelection();
+  }
+}
+
+/** 全部展开：展开所有省份；筛选后分组较少（≤24 个地级市）或已缓存时，连带展开并加载所有地级市 */
+async function expandAll() {
+  if (expandBusy.value) return;
+  for (const p of regions.value) expandedProvinces.add(p.name);
+  const all = regions.value.flatMap((p) => p.prefectures.map((pf) => ({ p, pf })));
+  const allCached = all.length > 0 && all.every(({ p, pf }) => groups[prefKey(p.name, pf.name)]?.loaded);
+  if (!allCached && all.length > 24) {
+    syncSelection();
+    return;
+  }
+  expandBusy.value = true;
+  try {
+    const queue = all.slice();
+    const worker = async () => {
+      while (queue.length) {
+        const { p, pf } = queue.shift()!;
+        expandedPrefs.add(prefKey(p.name, pf.name));
+        await loadGroup(p, pf, false);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, Math.max(1, queue.length)) }, () => worker()));
+  } finally {
+    expandBusy.value = false;
+    syncSelection();
+  }
+}
+
+function collapseAll() {
+  expandedProvinces.clear();
+  expandedPrefs.clear();
+  syncSelection();
+}
+
+function findGroupByCity(cityName: string, list: AttractionRegionProvince[]) {
+  for (const p of list) {
+    for (const pf of p.prefectures) {
+      if (pf.name === cityName || pf.cities.some((c) => c.name === cityName)) return { p, pf };
+    }
+  }
+  return null;
+}
+
+/** 根据筛选条件决定初始展开层级 */
+function applyAutoExpand(res: { total: number; provinces: AttractionRegionProvince[] }) {
+  const allPrefs = res.provinces.flatMap((p) => p.prefectures);
+  const hasBulkItems = allPrefs.some((pf) => Array.isArray(pf.items) && pf.items.length > 0);
+  const filterText = Boolean(keyword.value.trim() || category.value || level.value);
+
+  if (hasBulkItems) {
+    // 结果总量 ≤ 300：后端已一次性带回分组景点，直接全部展开
+    for (const p of res.provinces) {
+      expandedProvinces.add(p.name);
+      for (const pf of p.prefectures) {
+        const key = prefKey(p.name, pf.name);
+        expandedPrefs.add(key);
+        const g = ensureGroup(key);
+        const items = pf.items || [];
+        g.items = items;
+        g.total = pf.count;
+        g.hasMore = items.length < pf.count;
+        g.loaded = true;
+      }
+    }
+    return;
+  }
+
+  if (filterText) {
+    for (const p of res.provinces) expandedProvinces.add(p.name);
+  }
+  if (province.value) expandedProvinces.add(province.value);
+  if (city.value) {
+    const hit = findGroupByCity(city.value, res.provinces);
+    if (hit) {
+      expandedProvinces.add(hit.p.name);
+      expandedPrefs.add(prefKey(hit.p.name, hit.pf.name));
+      loadGroup(hit.p, hit.pf, false);
+    }
+    return;
+  }
+  // 无筛选首次进入：默认展开景点最多的省份及其第一个地级市，避免页面和地图空白
+  if (!filterText && !province.value) {
+    const p = res.provinces[0];
+    const pf = p?.prefectures[0];
+    if (p && pf) {
+      expandedProvinces.add(p.name);
+      expandedPrefs.add(prefKey(p.name, pf.name));
+      loadGroup(p, pf, false);
+    }
+  }
+}
+
+let loadSeq = 0;
+async function load() {
+  const seq = ++loadSeq;
+  loading.value = true;
+  error.value = '';
+  onlineNotice.value = '';
+  onlineItems.value = [];
+  activeId.value = '';
+  clearGroups();
+  try {
+    const res = await api.attractionRegions({
+      q: keyword.value.trim() || undefined,
+      province: province.value || undefined,
+      city: city.value || undefined,
+      category: category.value || undefined,
+      level: level.value || undefined,
+      sort: sort.value,
+      include: 'items',
+    });
+    if (seq !== loadSeq) return;
+    regions.value = res.provinces;
     total.value = res.total;
-    hasMore.value = res.hasMore;
-    if (reset && !res.items.length && keyword.value.trim()) {
+    if (!res.total && keyword.value.trim()) {
       // 本地库没有命中时，走高德在线补搜
       const online = await api.attractionSearch(keyword.value.trim(), city.value || undefined);
+      if (seq !== loadSeq) return;
       if (online.items.length) {
-        items.value = online.items;
+        onlineItems.value = online.items;
         total.value = online.items.length;
         onlineNotice.value = `本地库暂未收录，已为你在线搜索到 ${online.items.length} 个结果`;
       }
+    } else {
+      applyAutoExpand(res);
     }
-    if (!selected.value || !items.value.some((a) => a.id === selected.value?.id)) {
-      selected.value = items.value[0] || null;
-      activeId.value = selected.value?.id || '';
-    }
+    await nextTick();
+    syncSelection();
   } catch (err) {
-    error.value = (err as Error).message;
-    if (reset) items.value = [];
+    if (seq !== loadSeq) return;
+    error.value = (err as Error).message || '加载失败';
+    regions.value = [];
   } finally {
-    loading.value = false;
-    loadingMore.value = false;
-    attachObserver();
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
-let observer: IntersectionObserver | null = null;
-async function attachObserver() {
-  await nextTick();
-  observer?.disconnect();
-  observer = new IntersectionObserver(
-    ([entry]) => { if (entry?.isIntersecting) load(false); },
-    { rootMargin: '240px' },
-  );
-  if (sentinel.value && hasMore.value && viewMode.value === 'list') observer.observe(sentinel.value);
+async function ensureMapContent() {
+  if (mapItems.value.length) return;
+  const p = regions.value[0];
+  const pf = p?.prefectures[0];
+  if (!p || !pf) return;
+  expandedProvinces.add(p.name);
+  expandedPrefs.add(prefKey(p.name, pf.name));
+  await loadGroup(p, pf, false);
+  syncSelection();
 }
 
 function pickQuick(c: (typeof QUICK_CATEGORIES)[number]) {
@@ -163,12 +373,20 @@ function submitSearch() {
   applyQuery({ q: keyword.value.trim() || undefined });
 }
 
+function hoverCard(a: Attraction) {
+  activeId.value = a.id;
+  selected.value = a;
+}
+
 function selectAttraction(id: string) {
-  activeId.value = id;
-  const found = items.value.find((a) => a.id === id);
-  if (found) selected.value = found;
-  const node = document.getElementById(`at-${id}`);
-  node?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  const found = mapItems.value.find((a) => a.id === id);
+  if (found) {
+    selected.value = found;
+    activeId.value = id;
+  }
+  nextTick(() => {
+    document.getElementById(`at-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
 }
 
 const isDesktop = ref(false);
@@ -181,20 +399,18 @@ onMounted(() => {
   window.addEventListener('resize', updateViewport);
   syncFromQuery();
   api.attractionFacets().then((f) => { facets.value = f; }).catch(() => {});
-  load(true);
+  load();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('resize', updateViewport);
-  observer?.disconnect();
 });
 watch(() => route.fullPath, () => {
   if (skipRouteWatch) return;
   syncFromQuery();
-  load(true);
+  load();
 });
-watch(viewMode, () => {
-  if (isDesktop.value) return;
-  load(true);
+watch(viewMode, (v) => {
+  if (v === 'map') ensureMapContent();
 });
 </script>
 
@@ -292,11 +508,11 @@ watch(viewMode, () => {
           </div>
         </div>
         <div class="fp-col">
-          <p class="fp-title">城市</p>
+          <p class="fp-title">地级市</p>
           <div class="fp-options">
             <button class="fp-opt" :class="{ on: !city }" type="button" @click="pickCity('')">全部</button>
             <button
-              v-for="c in citiesOfProvince"
+              v-for="c in prefecturesOfProvince"
               :key="c.province + c.name"
               class="fp-opt"
               :class="{ on: city === c.name }"
@@ -312,9 +528,15 @@ watch(viewMode, () => {
       <div class="result-bar">
         <span v-if="onlineNotice">{{ onlineNotice }}</span>
         <span v-else>共 <strong>{{ total }}</strong> 个景点{{ province ? ` · ${province}` : '' }}{{ city ? ` · ${city}` : '' }}</span>
-        <button v-if="hasFilter" class="clear" type="button" @click="applyQuery({ q: undefined, province: undefined, city: undefined, category: undefined, level: undefined })">
-          <AppIcon name="close" :size="13" /> 清除筛选
-        </button>
+        <div class="rb-actions">
+          <button v-if="regions.length" class="rb-btn" type="button" :disabled="expandBusy" @click="expandAll">
+            {{ expandBusy ? '展开中…' : '全部展开' }}
+          </button>
+          <button v-if="regions.length" class="rb-btn" type="button" @click="collapseAll">全部收起</button>
+          <button v-if="hasFilter" class="clear" type="button" @click="clearAll">
+            <AppIcon name="close" :size="13" /> 清除筛选
+          </button>
+        </div>
       </div>
 
       <!-- 桌面端左右分栏；移动端列表 / 地图切换 -->
@@ -331,55 +553,108 @@ watch(viewMode, () => {
 
         <div v-else-if="error" class="state">
           <p>{{ error }}</p>
-          <button class="btn btn-outline btn-sm" @click="load(true)">重试</button>
+          <button class="btn btn-outline btn-sm" @click="load()">重试</button>
         </div>
 
-        <div v-else-if="!items.length" class="state">
+        <div v-else-if="!regions.length && !onlineItems.length" class="state">
           <p>没有找到匹配的景点</p>
-          <button class="btn btn-outline btn-sm" @click="applyQuery({ q: undefined, province: undefined, city: undefined, category: undefined, level: undefined })">
+          <button class="btn btn-outline btn-sm" @click="clearAll">
             看看全部景点
           </button>
         </div>
 
         <template v-else>
           <div v-show="isDesktop || viewMode === 'list'" class="list-pane">
-            <RouterLink
-              v-for="a in items"
-              :id="`at-${a.id}`"
-              :key="a.id"
-              :to="`/attractions/${a.id}`"
-              class="attraction-card"
-              :class="{ 'is-active': activeId === a.id }"
-              @mouseenter="activeId = a.id"
-            >
-              <span class="ac-cover">
-                <img v-if="a.cover" :src="a.cover" :alt="a.name" loading="lazy" @error="($event.target as HTMLImageElement).style.display='none'" />
-                <CoverArt v-else :seed="a.id" :scene="a.category" :ratio="1" />
-              </span>
-              <span class="ac-body">
-                <span class="ac-title">
-                  {{ a.name }}
-                  <i v-if="a.level" class="ac-level">{{ a.level }}</i>
-                  <i v-if="a.online" class="ac-online">在线</i>
-                </span>
-                <span class="ac-meta">
-                  {{ [a.province, a.city === a.province ? '' : a.city, a.categoryLabel].filter(Boolean).join(' · ') }}
-                  <template v-if="a.rating"> · <b>{{ a.rating }}</b> 分</template>
-                </span>
-                <span class="ac-foot">
-                  <span v-if="a.guideCount">{{ a.guideCount }} 篇相关攻略</span>
-                  <span v-else>{{ a.district || a.address || '点击查看景点详情' }}</span>
-                  <AppIcon name="arrow" :size="13" />
-                </span>
-              </span>
-            </RouterLink>
+            <!-- 省 → 地级市 → 景点 的折叠目录 -->
+            <template v-if="onlineItems.length">
+              <section class="prov-group">
+                <div class="prov-head static">
+                  <span class="prov-name">在线搜索结果</span>
+                  <span class="prov-meta">{{ onlineItems.length }} 个景点</span>
+                </div>
+                <div class="pref-list">
+                  <div class="pref-body online-body">
+                    <AttractionCard
+                      v-for="a in onlineItems"
+                      :key="a.id"
+                      :item="a"
+                      :active="activeId === a.id"
+                      @mouseenter="hoverCard(a)"
+                    />
+                  </div>
+                </div>
+              </section>
+            </template>
 
-            <div v-if="!loadingMore && hasMore" ref="sentinel" class="sentinel">继续下滑加载更多</div>
-            <div v-else-if="!hasMore" class="sentinel end">已显示全部 {{ total }} 个景点</div>
+            <template v-else>
+              <section v-for="p in regions" :key="p.name" class="prov-group">
+                <button
+                  class="prov-head"
+                  type="button"
+                  :aria-expanded="expandedProvinces.has(p.name)"
+                  @click="toggleProvince(p.name)"
+                >
+                  <AppIcon name="chevron" :size="14" class="chev" :class="{ open: expandedProvinces.has(p.name) }" />
+                  <span class="prov-name">{{ p.name }}</span>
+                  <span class="prov-meta">{{ p.prefectures.length }} 个地级市 · {{ p.count }} 个景点</span>
+                </button>
+                <div v-show="expandedProvinces.has(p.name)" class="pref-list">
+                  <div v-for="pf in p.prefectures" :key="pf.name" class="pref-group">
+                    <button
+                      class="pref-head"
+                      type="button"
+                      :aria-expanded="expandedPrefs.has(prefKey(p.name, pf.name))"
+                      @click="togglePref(p, pf)"
+                    >
+                      <AppIcon name="chevron" :size="14" class="chev" :class="{ open: expandedPrefs.has(prefKey(p.name, pf.name)) }" />
+                      <span class="pref-name">{{ pf.name }}</span>
+                      <span v-if="pf.name === DIRECT_LABEL && pf.cities.length > 1" class="pref-sub">{{ pf.cities.length }} 个县市</span>
+                      <span class="pref-count">{{ pf.count }} 个景点</span>
+                    </button>
+                    <div v-show="expandedPrefs.has(prefKey(p.name, pf.name))" class="pref-body">
+                      <div v-if="groupOf(p.name, pf.name)?.loading" class="pref-state">加载中…</div>
+                      <div v-else-if="groupOf(p.name, pf.name)?.error" class="pref-state">
+                        {{ groupOf(p.name, pf.name)?.error }}
+                        <button class="rb-btn" type="button" @click="loadGroup(p, pf, false)">重试</button>
+                      </div>
+                      <template v-else>
+                        <AttractionCard
+                          v-for="a in groupOf(p.name, pf.name)?.items || []"
+                          :key="a.id"
+                          :item="a"
+                          :active="activeId === a.id"
+                          @mouseenter="hoverCard(a)"
+                        />
+                        <div v-if="groupOf(p.name, pf.name)?.hasMore" class="more-row">
+                          <button
+                            class="btn btn-outline btn-sm"
+                            type="button"
+                            :disabled="groupOf(p.name, pf.name)?.loadingMore"
+                            @click="loadGroup(p, pf, true)"
+                          >
+                            {{
+                              groupOf(p.name, pf.name)?.loadingMore
+                                ? '加载中…'
+                                : `加载更多（还有 ${(groupOf(p.name, pf.name)?.total || 0) - (groupOf(p.name, pf.name)?.items.length || 0)} 个）`
+                            }}
+                          </button>
+                        </div>
+                        <div v-else-if="groupOf(p.name, pf.name)?.loaded" class="pref-end">
+                          已显示全部 {{ groupOf(p.name, pf.name)?.total }} 个景点
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </template>
+
+            <div class="sentinel end">共 {{ total }} 个景点</div>
           </div>
 
           <div v-show="isDesktop || viewMode === 'map'" class="map-pane">
-            <AttractionMap :items="items" :active-id="activeId" @select="selectAttraction" />
+            <AttractionMap :items="mapItems" :active-id="activeId" @select="selectAttraction" />
+            <div v-if="!mapItems.length" class="map-empty">展开地级市后，这里会显示景点位置</div>
             <RouterLink v-if="!isDesktop && viewMode === 'map' && selected" :to="`/attractions/${selected.id}`" class="map-card">
               <span class="mc-cover">
                 <img v-if="selected.cover" :src="selected.cover" :alt="selected.name" />
@@ -587,48 +862,101 @@ watch(viewMode, () => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
   font-size: 13px;
   color: var(--ink-3);
   padding: 4px 0 12px;
 }
 .result-bar strong { color: var(--ink); }
+.rb-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+.rb-btn {
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--ink-2);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.rb-btn:hover { border-color: var(--brand); color: var(--brand); }
+.rb-btn:disabled { opacity: 0.55; cursor: default; }
 .clear { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--brand); }
 
 .content { display: flex; gap: 20px; align-items: flex-start; }
 .list-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.map-pane { display: none; }
+.map-pane { display: none; position: relative; }
 
-.attraction-card {
+/* 省 → 地级市 → 景点 折叠目录：标题行与景点卡片都占满列表宽度 */
+.prov-group {
   display: flex;
-  gap: 12px;
-  padding: 10px;
+  flex-direction: column;
+  gap: 8px;
+}
+.prov-head,
+.pref-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: #fff;
-  text-decoration: none;
-  color: inherit;
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  border-radius: 12px;
+  text-align: left;
+  font-family: inherit;
+  color: var(--ink);
+  cursor: pointer;
 }
-.attraction-card:hover,
-.attraction-card.is-active { border-color: var(--brand); transform: translateY(-1px); }
+.prov-head { padding: 13px 14px; background: linear-gradient(180deg, #fff8fa, #fff); }
+.prov-head:hover { background: #fff2f6; border-color: var(--line-2); }
+.prov-head.static,
+.prov-head.static:hover { cursor: default; background: linear-gradient(180deg, #fff8fa, #fff); border-color: var(--line); }
+.prov-name { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.prov-meta { margin-left: auto; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.chev { flex: none; color: var(--ink-3); transform: rotate(-90deg); transition: transform 0.18s ease; }
+.chev.open { transform: rotate(0deg); }
 
-.ac-cover {
-  flex: none;
-  width: 84px;
-  height: 84px;
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--bg-3);
+.pref-list,
+.pref-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.ac-cover img { width: 100%; height: 100%; object-fit: cover; }
+.pref-head { padding: 10px 14px; background: #fff; }
+.pref-head:hover { background: var(--bg-3); border-color: var(--line-2); }
+.pref-name { font-size: 14px; font-weight: 600; }
+.pref-sub { font-size: 11px; color: var(--ink-3); }
+.pref-count { margin-left: auto; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.pref-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pref-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.pref-end { text-align: center; font-size: 11.5px; color: var(--ink-3); opacity: 0.75; padding: 4px 0 2px; }
+.more-row { display: flex; justify-content: center; padding: 2px 0; }
 
-.ac-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 5px; }
-.ac-title { font-size: 15px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.ac-level { font-style: normal; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; background: var(--brand-soft); color: var(--brand); font-weight: 700; }
-.ac-online { font-style: normal; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--bg-3); color: var(--ink-3); }
-.ac-meta { font-size: 12px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ac-meta b { color: #e8912b; }
-.ac-foot { font-size: 11.5px; color: var(--ink-3); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.map-empty {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+  font-size: 12.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  pointer-events: none;
+}
 
 .skeletons { width: 100%; display: flex; flex-direction: column; gap: 10px; }
 .skeleton-row { display: flex; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }
@@ -697,8 +1025,11 @@ watch(viewMode, () => {
     border-bottom: 1px solid var(--line);
   }
   .chip { height: 30px; padding: 0 12px; font-size: 12.5px; }
-  .ac-cover { width: 66px; height: 66px; }
-  .ac-title { font-size: 14px; }
   .filter-panel { flex-direction: column; gap: 14px; }
+  .prov-head { padding: 12px; }
+  .prov-name { font-size: 14.5px; }
+  .pref-head { padding: 10px 12px; }
+  .result-bar { padding-bottom: 8px; }
+  .rb-btn { padding: 2px 9px; }
 }
 </style>
