@@ -23,7 +23,13 @@ interface GroupState {
   error: string;
 }
 
+interface UserLoc {
+  province: string;
+  city: string;
+}
+
 const regions = ref<AttractionRegionProvince[]>([]);
+const userLoc = ref<UserLoc | null>(null);
 const onlineItems = ref<Attraction[]>([]);
 const facets = ref<AttractionFacets | null>(null);
 const total = ref(0);
@@ -73,11 +79,32 @@ function groupOf(prov: string, pref: string): GroupState | undefined {
   return groups[prefKey(prov, pref)];
 }
 
+/** 用户所在的省排最前，该省下用户所在的地级市也排最前 */
+const orderedRegions = computed<AttractionRegionProvince[]>(() => {
+  const list = regions.value;
+  const loc = userLoc.value;
+  if (!loc?.province || !list.length) return list;
+  const pIdx = list.findIndex((p) => p.name === loc.province);
+  if (pIdx < 0) return list;
+  const p = list[pIdx];
+  const prefs = p.prefectures.slice();
+  const pfIdx = prefs.findIndex(
+    (pf) => pf.name === loc.city || Boolean(loc.city && pf.cities.some((c) => c.name === loc.city)),
+  );
+  if (pfIdx > 0) {
+    const [pf] = prefs.splice(pfIdx, 1);
+    prefs.unshift(pf);
+  }
+  const rest = list.slice();
+  rest.splice(pIdx, 1);
+  return [{ ...p, prefectures: prefs }, ...rest];
+});
+
 /** 地图上显示的景点：当前展开的地级市分组里已加载的景点 */
 const mapItems = computed<Attraction[]>(() => {
   if (onlineItems.value.length) return onlineItems.value;
   const out: Attraction[] = [];
-  for (const p of regions.value) {
+  for (const p of orderedRegions.value) {
     if (!expandedProvinces.has(p.name)) continue;
     for (const pf of p.prefectures) {
       const key = prefKey(p.name, pf.name);
@@ -187,13 +214,17 @@ function syncSelection() {
   activeId.value = cur?.id || '';
 }
 
+let userTouched = false;
+
 function toggleProvince(name: string) {
+  userTouched = true;
   if (expandedProvinces.has(name)) expandedProvinces.delete(name);
   else expandedProvinces.add(name);
   syncSelection();
 }
 
 async function togglePref(p: AttractionRegionProvince, pf: AttractionRegionPref) {
+  userTouched = true;
   const key = prefKey(p.name, pf.name);
   if (expandedPrefs.has(key)) {
     expandedPrefs.delete(key);
@@ -208,8 +239,9 @@ async function togglePref(p: AttractionRegionProvince, pf: AttractionRegionPref)
 /** 全部展开：展开所有省份；筛选后分组较少（≤24 个地级市）或已缓存时，连带展开并加载所有地级市 */
 async function expandAll() {
   if (expandBusy.value) return;
-  for (const p of regions.value) expandedProvinces.add(p.name);
-  const all = regions.value.flatMap((p) => p.prefectures.map((pf) => ({ p, pf })));
+  userTouched = true;
+  for (const p of orderedRegions.value) expandedProvinces.add(p.name);
+  const all = orderedRegions.value.flatMap((p) => p.prefectures.map((pf) => ({ p, pf })));
   const allCached = all.length > 0 && all.every(({ p, pf }) => groups[prefKey(p.name, pf.name)]?.loaded);
   if (!allCached && all.length > 24) {
     syncSelection();
@@ -233,6 +265,7 @@ async function expandAll() {
 }
 
 function collapseAll() {
+  userTouched = true;
   expandedProvinces.clear();
   expandedPrefs.clear();
   syncSelection();
@@ -304,6 +337,7 @@ async function load() {
   onlineNotice.value = '';
   onlineItems.value = [];
   activeId.value = '';
+  userTouched = false;
   clearGroups();
   try {
     const res = await api.attractionRegions({
@@ -328,7 +362,8 @@ async function load() {
         onlineNotice.value = `本地库暂未收录，已为你在线搜索到 ${online.items.length} 个结果`;
       }
     } else {
-      applyAutoExpand(res);
+      // 用排好序的树（用户所在省市在最前）决定默认展开项
+      applyAutoExpand({ total: res.total, provinces: orderedRegions.value });
     }
     await nextTick();
     syncSelection();
@@ -343,13 +378,89 @@ async function load() {
 
 async function ensureMapContent() {
   if (mapItems.value.length) return;
-  const p = regions.value[0];
+  const p = orderedRegions.value[0];
   const pf = p?.prefectures[0];
   if (!p || !pf) return;
   expandedProvinces.add(p.name);
   expandedPrefs.add(prefKey(p.name, pf.name));
   await loadGroup(p, pf, false);
   syncSelection();
+}
+
+/* ---------------- 当前用户所在省市（排在最前） ---------------- */
+const LOC_KEY = 'lvx_user_loc_v1';
+const LOC_TTL = 24 * 60 * 60 * 1000;
+
+function readCachedLoc(): UserLoc | null {
+  try {
+    const raw = localStorage.getItem(LOC_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { province?: string; city?: string; at?: number };
+    if (!parsed?.province || !parsed?.at || Date.now() - parsed.at > LOC_TTL) return null;
+    return { province: parsed.province, city: parsed.city || '' };
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedLoc(loc: UserLoc) {
+  try {
+    localStorage.setItem(LOC_KEY, JSON.stringify({ ...loc, at: Date.now() }));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 定位结果生效：如果用户还没动过树、也没有筛选，就把默认展开切到用户所在省市 */
+function applyUserLocation(loc: UserLoc) {
+  userLoc.value = loc;
+  if (loading.value || userTouched || hasFilter.value || error.value) return;
+  const p = orderedRegions.value.find((x) => x.name === loc.province);
+  const pf = p?.prefectures[0];
+  if (!p || !pf) return;
+  expandedProvinces.clear();
+  expandedPrefs.clear();
+  expandedProvinces.add(p.name);
+  expandedPrefs.add(prefKey(p.name, pf.name));
+  activeId.value = '';
+  syncSelection();
+  loadGroup(p, pf, false);
+}
+
+function detectUserLocation() {
+  if (!('geolocation' in navigator) || !window.isSecureContext) return;
+  const request = () => {
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const loc = await api.attractionLocate(pos.coords.longitude, pos.coords.latitude);
+          if (!loc.province) return;
+          const next: UserLoc = { province: loc.province, city: loc.city || '' };
+          saveCachedLoc(next);
+          applyUserLocation(next);
+        } catch {
+          /* 静默失败，保持默认顺序 */
+        }
+      },
+      () => {},
+      { timeout: 8000, maximumAge: 300000 },
+    );
+  };
+  const permissions = (navigator as Navigator & { permissions?: Permissions }).permissions;
+  if (!permissions?.query) {
+    if (!userLoc.value) request();
+    return;
+  }
+  permissions
+    .query({ name: 'geolocation' as PermissionName })
+    .then((status) => {
+      if (status.state === 'denied') return;
+      // 已授权时静默刷新；首次访问（无缓存）才请求授权，已有缓存则不重复弹窗
+      if (status.state === 'granted' || !userLoc.value) request();
+    })
+    .catch(() => {
+      if (!userLoc.value) request();
+    });
 }
 
 function pickQuick(c: (typeof QUICK_CATEGORIES)[number]) {
@@ -398,8 +509,11 @@ onMounted(() => {
   updateViewport();
   window.addEventListener('resize', updateViewport);
   syncFromQuery();
+  const cached = readCachedLoc();
+  if (cached) userLoc.value = cached;
   api.attractionFacets().then((f) => { facets.value = f; }).catch(() => {});
   load();
+  detectUserLocation();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('resize', updateViewport);
@@ -587,7 +701,7 @@ watch(viewMode, (v) => {
             </template>
 
             <template v-else>
-              <section v-for="p in regions" :key="p.name" class="prov-group">
+              <section v-for="p in orderedRegions" :key="p.name" class="prov-group">
                 <button
                   class="prov-head"
                   type="button"

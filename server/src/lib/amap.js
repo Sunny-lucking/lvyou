@@ -362,7 +362,8 @@ export async function reverseGeocode(lng, lat) {
     const province = typeof ac.province === 'string' ? ac.province : '';
     const city =
       typeof ac.city === 'string' && ac.city ? ac.city : province;
-    const info = province ? { province, city } : null;
+    const district = typeof ac.district === 'string' ? ac.district : '';
+    const info = province ? { province, city, district } : null;
     regeoCache.set(cacheKey, info);
     return info;
   } catch (err) {

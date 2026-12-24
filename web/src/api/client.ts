@@ -195,6 +195,10 @@ export const api = {
 
   attractionFacets: () => request<AttractionFacets>('/api/attractions/facets'),
 
+  /** 浏览器定位坐标 -> 当前省 / 市 */
+  attractionLocate: (lng: number, lat: number) =>
+    request<{ province: string; city: string }>(`/api/attractions/locate${qs({ lng, lat })}`),
+
   /** 景点地区树（省 → 地级市），按当前筛选统计；include=items 且总量 ≤ 300 时附带分组景点 */
   attractionRegions: (
     params: {

@@ -3,6 +3,7 @@ import { query } from '../mysql.js';
 import { CONFIG } from '../config.js';
 import { requireAuth } from '../lib/auth.js';
 import { asyncRoute } from '../lib/async-route.js';
+import { reverseGeocode } from '../lib/amap.js';
 import {
   PROVINCE_DIRECT_LABEL,
   allDirectCities,
@@ -252,6 +253,26 @@ attractionsApi.get(
     }
 
     res.json({ total, provinces });
+  }),
+);
+
+/** 浏览器定位坐标 -> 当前省 / 市（景点列表把用户所在省市排在最前） */
+attractionsApi.get(
+  '/attractions/locate',
+  asyncRoute(async (req, res) => {
+    const lng = Number(req.query.lng);
+    const lat = Number(req.query.lat);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat) || Math.abs(lng) > 180 || Math.abs(lat) > 90) {
+      return res.status(400).json({ error: '无效的坐标' });
+    }
+    const info = await reverseGeocode(lng, lat);
+    const province = info?.province || '';
+    let city = info?.city || '';
+    // 省直辖县级单位高德会返回空 city，逆地理时回退成了省名，用 district 还原县级市 / 县 / 林区
+    if (province && city === province && info?.district && directCitiesOf(province).includes(info.district)) {
+      city = info.district;
+    }
+    res.json({ province, city });
   }),
 );
 
