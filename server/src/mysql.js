@@ -156,7 +156,8 @@ const SCHEMA = [
 
   `CREATE TABLE IF NOT EXISTS comments (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
-    guide_id VARCHAR(64) NOT NULL,
+    guide_id VARCHAR(64) NULL,
+    attraction_id VARCHAR(64) NULL,
     user_id VARCHAR(64) NOT NULL,
     text TEXT NOT NULL,
     images JSON NOT NULL,
@@ -164,6 +165,7 @@ const SCHEMA = [
     reply_to_user_id VARCHAR(64) NULL,
     created_at VARCHAR(40) NOT NULL,
     INDEX idx_comments_guide (guide_id, created_at),
+    INDEX idx_comments_attraction (attraction_id, created_at),
     INDEX idx_comments_user (user_id),
     INDEX idx_comments_parent (parent_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -184,6 +186,73 @@ const SCHEMA = [
     INDEX idx_user_events_user_type (user_id, type, id),
     INDEX idx_user_events_guide (guide_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // 国内景点库：核心 POI + 分类/等级/坐标 + 图片，与攻略、足迹打通
+  `CREATE TABLE IF NOT EXISTS attractions (
+    id VARCHAR(64) NOT NULL PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    alias VARCHAR(255) NULL,
+    province VARCHAR(64) NOT NULL DEFAULT '',
+    city VARCHAR(100) NOT NULL DEFAULT '',
+    district VARCHAR(100) NOT NULL DEFAULT '',
+    address VARCHAR(512) NULL,
+    lng DECIMAL(10,6) NULL,
+    lat DECIMAL(10,6) NULL,
+    category VARCHAR(64) NOT NULL DEFAULT 'other',
+    level VARCHAR(16) NOT NULL DEFAULT '',
+    rating DECIMAL(3,1) NULL,
+    tags JSON NOT NULL,
+    intro TEXT NULL,
+    cover TEXT NULL,
+    images JSON NOT NULL,
+    ticket VARCHAR(100) NULL,
+    open_hours TEXT NULL,
+    best_season VARCHAR(100) NULL,
+    duration VARCHAR(100) NULL,
+    source VARCHAR(32) NOT NULL DEFAULT 'amap',
+    source_id VARCHAR(64) NULL,
+    heat_score INT NOT NULL DEFAULT 0,
+    status VARCHAR(32) NOT NULL DEFAULT 'published',
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    UNIQUE KEY uniq_attraction_source (source, source_id),
+    INDEX idx_attraction_region (province, city, level),
+    INDEX idx_attraction_category (category, heat_score),
+    INDEX idx_attraction_geo (lng, lat),
+    FULLTEXT INDEX ft_attraction_name (name, intro) WITH PARSER ngram
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS attraction_guides (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    attraction_id VARCHAR(64) NOT NULL,
+    guide_id VARCHAR(64) NOT NULL,
+    rel_type VARCHAR(32) NOT NULL DEFAULT 'related',
+    weight INT NOT NULL DEFAULT 0,
+    UNIQUE KEY uniq_attraction_guide (attraction_id, guide_id),
+    INDEX idx_ag_guide (guide_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS user_attraction_marks (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    attraction_id VARCHAR(64) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    note TEXT NULL,
+    images JSON NOT NULL,
+    visited_at VARCHAR(40) NULL,
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    UNIQUE KEY uniq_user_attraction (user_id, attraction_id),
+    INDEX idx_uam_user (user_id, status),
+    INDEX idx_uam_attraction (attraction_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS poi_cache (
+    query_key VARCHAR(255) NOT NULL PRIMARY KEY,
+    result JSON NOT NULL,
+    expires_at BIGINT NOT NULL,
+    created_at VARCHAR(40) NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 /** 增量列变更（对已存在的旧表补齐新列，重复执行安全） */
@@ -192,6 +261,10 @@ const COLUMN_MIGRATIONS = [
   `ALTER TABLE comments ADD COLUMN parent_id VARCHAR(64) NULL`,
   `ALTER TABLE comments ADD COLUMN reply_to_user_id VARCHAR(64) NULL`,
   `ALTER TABLE comments ADD INDEX idx_comments_parent (parent_id)`,
+  // 评论挂到景点：guide_id 改为可空并新增 attraction_id
+  `ALTER TABLE comments MODIFY guide_id VARCHAR(64) NULL`,
+  `ALTER TABLE comments ADD COLUMN attraction_id VARCHAR(64) NULL`,
+  `ALTER TABLE comments ADD INDEX idx_comments_attraction (attraction_id, created_at)`,
 ];
 
 /** 自动建表（幂等） */

@@ -134,6 +134,36 @@ export interface ViewedGuide extends Omit<GuideSummary, 'reason'> {
   viewedAt: string;
 }
 
+/** 我的足迹：城市下关联的攻略 */
+export interface FootprintGuide {
+  id: string;
+  title: string;
+  cover: string | null;
+  scene: Scene;
+  relation: 'published' | 'favorite' | 'viewed' | 'attraction';
+  kind?: 'attraction';
+  at: string;
+}
+
+/** 我的足迹：一座点亮的城市 */
+export interface FootprintCity {
+  name: string;
+  province: string;
+  lng: number | null;
+  lat: number | null;
+  count: number;
+  latestAt: string;
+  guides: FootprintGuide[];
+}
+
+export interface Footprint {
+  total: number;
+  guideCount: number;
+  provinceCount: number;
+  provinces: { name: string; count: number }[];
+  cities: FootprintCity[];
+}
+
 export interface Guide extends Omit<GuideSummary, 'route'> {
   content: string;
   images?: string[];
@@ -221,4 +251,47 @@ export interface PlaceItem {
   type?: string;
   lng: number;
   lat: number;
+}
+
+/** 国内旅游景点 */
+export interface Attraction {
+  id: string;
+  name: string;
+  alias?: string | null;
+  province: string;
+  city: string;
+  district: string;
+  address?: string | null;
+  lng: number | null;
+  lat: number | null;
+  category: string;
+  categoryLabel: string;
+  level: string;
+  rating: number | null;
+  tags: string[];
+  intro?: string | null;
+  cover?: string | null;
+  images: string[];
+  ticket?: string | null;
+  openHours?: string | null;
+  bestSeason?: string | null;
+  duration?: string | null;
+  heatScore: number;
+  guideCount: number;
+  source: string;
+  online?: boolean;
+}
+
+export interface AttractionFacets {
+  total: number;
+  categories: { key: string; label: string; count: number }[];
+  provinces: { name: string; count: number }[];
+  levels: { key: string; count: number }[];
+  cities: { province: string; name: string; count: number }[];
+}
+
+export interface AttractionMark {
+  status: 'want' | 'visited';
+  note?: string | null;
+  visitedAt?: string | null;
 }

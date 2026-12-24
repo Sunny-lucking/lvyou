@@ -38,6 +38,12 @@ const router = createRouter({
   },
   routes: [
     { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
+    { path: '/attractions', name: 'attractions', component: () => import('@/views/AttractionsView.vue') },
+    {
+      path: '/attractions/:id',
+      name: 'attraction-detail',
+      component: () => import('@/views/AttractionDetailView.vue'),
+    },
     { path: '/guide/:id', name: 'guide', component: () => import('@/views/GuideDetailView.vue') },
     {
       path: '/publish',

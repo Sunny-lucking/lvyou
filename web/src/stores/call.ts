@@ -1,7 +1,6 @@
 import { reactive } from 'vue';
 import { CallClient, type CallPeer, type CallStatus } from '@/lib/call';
 import { auth } from '@/stores/auth';
-import { getStoredToken } from '@/api/client';
 
 /** 通话浮层状态（全局单例，任意页面都能收到来电） */
 export const callState = reactive({
@@ -153,10 +152,9 @@ const client = new CallClient({
   },
 });
 
-/** 登录后调用：连接信令服务 */
+/** 登录后调用：连接信令服务（浏览器握手自动带共享 Cookie，无需本地 token） */
 export function connectCall() {
-  const token = getStoredToken();
-  if (token) client.connect(token);
+  client.connect();
 }
 
 /** 退出登录时调用 */

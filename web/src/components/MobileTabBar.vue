@@ -9,7 +9,7 @@ const route = useRoute();
 
 // 详情页、发布页、登录页、私信聊天页有自己的底部交互，Tab 栏让位
 const hidden = computed(() =>
-  ['guide', 'publish', 'login', 'thread'].includes(String(route.name)),
+  ['guide', 'publish', 'login', 'thread', 'attraction-detail'].includes(String(route.name)),
 );
 
 const tabs = [
@@ -20,7 +20,9 @@ const tabs = [
 ];
 
 const isActive = (name: string) =>
-  route.name === name || (name === 'messages' && route.name === 'thread');
+  name === 'home'
+    ? ['home', 'attractions', 'attraction-detail'].includes(String(route.name))
+    : route.name === name || (name === 'messages' && route.name === 'thread');
 
 /** 发布按钮只在「发现」页出现 */
 const showFab = computed(() => route.name === 'home');

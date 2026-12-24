@@ -18,19 +18,21 @@ const navs = [
 
 const isActive = (name: string) =>
   name === 'home'
-    ? route.name === 'home'
+    ? ['home', 'attractions', 'attraction-detail'].includes(String(route.name))
     : name === 'messages'
       ? route.name === 'messages' || route.name === 'thread'
       : route.name === name;
 
 const isPublish = computed(() => route.name === 'publish');
 // 详情页、发布页在顶栏左侧显示返回按钮（顶栏 sticky，滚动时也能随时返回）
-const showBack = computed(() => route.name === 'guide' || route.name === 'publish');
+const showBack = computed(() =>
+  ['guide', 'publish', 'attraction-detail'].includes(String(route.name)),
+);
 const initial = computed(() => (auth.user?.name || '').slice(0, 1));
 
 function goBack() {
   if (window.history.state?.back) router.back();
-  else router.push('/');
+  else router.push(route.name === 'attraction-detail' ? '/attractions' : '/');
 }
 </script>
 

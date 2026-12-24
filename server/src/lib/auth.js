@@ -12,6 +12,55 @@ import {
 const CODE_TTL = 10 * 60 * 1000; // 验证码 10 分钟
 const SESSION_TTL = 30 * 24 * 3600 * 1000; // 登录 30 天
 
+/** 三站共享的会话 Cookie 名（Path=/，供 /gold/、/wodi/ 共用） */
+export const SESSION_COOKIE = 'p_session';
+
+/** 解析 Cookie 请求头 */
+export function parseCookies(header = '') {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(part.slice(idx + 1).trim());
+    } catch {
+      out[key] = part.slice(idx + 1).trim();
+    }
+  }
+  return out;
+}
+
+/** 从请求中提取会话 token：共享 Cookie 优先（三站统一登录态），其次 Bearer（脚本 / 旧客户端兼容） */
+export function tokenFromRequest(req) {
+  const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE] || '';
+  if (cookie) return cookie;
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    if (token) return token;
+  }
+  return '';
+}
+
+/** 共享 Cookie 属性：线上 HTTPS 自动 Secure，本地 HTTP 不加 Secure */
+export function sessionCookieOptions(req) {
+  const host = String(req.headers.host || '');
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host);
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const secure = process.env.COOKIE_SECURE
+    ? process.env.COOKIE_SECURE !== '0'
+    : !isLocal || forwardedProto === 'https';
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure,
+    path: '/',
+    maxAge: SESSION_TTL,
+  };
+}
+
 /** email -> { code, expiresAt, tries } */
 const codes = new Map();
 
@@ -143,11 +192,10 @@ export function publicUser(user) {
   };
 }
 
-/** 解析 Authorization: Bearer <token> */
+/** 解析 Authorization: Bearer <token> 或共享 Cookie */
 export async function authMiddleware(req, res, next) {
   try {
-    const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const token = tokenFromRequest(req);
     req.token = token;
     req.user = await userFromToken(token);
     next();

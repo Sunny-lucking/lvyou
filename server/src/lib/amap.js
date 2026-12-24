@@ -332,6 +332,45 @@ export async function amapPlaceSearch(keyword, city) {
   }).filter((p) => Number.isFinite(p.lng) && Number.isFinite(p.lat));
 }
 
+/** 逆地理编码缓存：同坐标只查一次，避免个人 Key QPS 被打满 */
+const regeoCache = new Map();
+
+/**
+ * 坐标 -> 省 / 市（用于「我的足迹」补齐目的地省份）。
+ * 只取坐标点所在的行政区名称，不返回任何边界数据。
+ */
+export async function reverseGeocode(lng, lat) {
+  if (!CONFIG.amap.key) return null;
+  const x = Number(lng);
+  const y = Number(lat);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+
+  const cacheKey = `${x.toFixed(2)},${y.toFixed(2)}`;
+  if (regeoCache.has(cacheKey)) return regeoCache.get(cacheKey);
+
+  try {
+    const qs = new URLSearchParams({
+      key: CONFIG.amap.key,
+      location: `${x.toFixed(6)},${y.toFixed(6)}`,
+      extensions: 'base',
+    });
+    const payload = await getJson(`${BASE}/v3/geocode/regeo?${qs}`, {
+      retries: 1,
+      timeoutMs: 6000,
+    });
+    const ac = payload.regeocode?.addressComponent || {};
+    const province = typeof ac.province === 'string' ? ac.province : '';
+    const city =
+      typeof ac.city === 'string' && ac.city ? ac.city : province;
+    const info = province ? { province, city } : null;
+    regeoCache.set(cacheKey, info);
+    return info;
+  } catch (err) {
+    console.warn('[amap] 逆地理编码失败:', err.message);
+    return null;
+  }
+}
+
 /**
  * 判断一个 Key 是否属于「Web端(JS API)」类型。
  * 做法：拿它调一次 Web 服务接口——如果被服务端接受，说明这其实是「Web服务」Key，

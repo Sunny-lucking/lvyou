@@ -55,7 +55,7 @@ onMounted(load);
       <div class="ad-table" style="--cols: 2.4fr 1.2fr 1.2fr 0.5fr 1.1fr">
         <div class="ad-row ad-row-head">
           <div class="ad-cell">评论内容</div>
-          <div class="ad-cell">所属攻略</div>
+          <div class="ad-cell">所属攻略 / 景点</div>
           <div class="ad-cell">用户</div>
           <div class="ad-cell">图片</div>
           <div class="ad-cell">时间</div>
@@ -68,7 +68,7 @@ onMounted(load);
               <img v-for="(img, i) in c.images.slice(0, 3)" :key="i" class="ad-thumb" :src="img" alt="" />
             </span>
           </div>
-          <div class="ad-cell" data-label="攻略">{{ c.guideTitle }}</div>
+          <div class="ad-cell" data-label="所属">{{ c.guideTitle }}</div>
           <div class="ad-cell" data-label="用户">{{ c.userName }}</div>
           <div class="ad-cell" data-label="图片">{{ c.images?.length || 0 }}</div>
           <div class="ad-cell ad-muted" data-label="时间">{{ fmt(c.createdAt) }}</div>

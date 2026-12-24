@@ -9,6 +9,7 @@ import { auth, logout } from '@/stores/auth';
 import CoverArt from '@/components/CoverArt.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import FootprintCard from '@/components/FootprintCard.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 
 const router = useRouter();
@@ -268,6 +269,8 @@ onMounted(() => {
       </div>
 
       <div class="me-body">
+        <FootprintCard />
+
         <div v-if="loading || (tab === 'history' && historyLoading)" class="skeletons">
           <div v-for="i in 3" :key="i" class="skeleton row-skeleton" />
         </div>

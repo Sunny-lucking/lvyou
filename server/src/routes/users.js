@@ -1,10 +1,38 @@
 import { Router } from 'express';
-import { readDb, toggleFollow, recordEvent } from '../db.js';
+import { readDb, toggleFollow, recordEvent, getViewHistory } from '../db.js';
+import { query } from '../mysql.js';
 import { requireAuth } from '../lib/auth.js';
 import { findUser, publicCard, profileOf } from '../lib/users.js';
+import { collectFootprint } from '../lib/footprint.js';
 import { asyncRoute } from '../lib/async-route.js';
 
 export const usersApi = Router();
+
+/** 我的足迹：从发布 / 收藏 / 浏览过的攻略里，汇总去过的目的地 */
+usersApi.get(
+  '/users/me/footprint',
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const [db, history, marks] = await Promise.all([
+      readDb(),
+      getViewHistory(req.user.id, 200),
+      query(
+        `SELECT a.id, a.name, a.city, a.province, a.lng, a.lat, a.cover, a.category, m.visited_at
+         FROM user_attraction_marks m JOIN attractions a ON a.id = m.attraction_id
+         WHERE m.user_id = ? AND m.status = 'visited' ORDER BY m.visited_at DESC`,
+        [req.user.id],
+      ),
+    ]);
+    const me = findUser(db, req.user.id) || req.user;
+    const footprint = await collectFootprint({
+      guides: db.guides,
+      user: { ...me, favorites: me.favorites || [] },
+      history,
+      visitedAttractions: marks,
+    });
+    res.json(footprint);
+  }),
+);
 
 /** 某个用户的主页资料 + 统计 */
 usersApi.get(

@@ -10,7 +10,11 @@ import AppIcon from './AppIcon.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import CommentReplyBox from './CommentReplyBox.vue';
 
-const props = defineProps<{ guideId: string }>();
+const props = defineProps<{ guideId?: string; attractionId?: string }>();
+
+/** 评论目标：景点评论与攻略评论共用同一套交互与样式 */
+const isAttraction = computed(() => Boolean(props.attractionId));
+const targetId = computed(() => (isAttraction.value ? props.attractionId || '' : props.guideId || ''));
 
 const route = useRoute();
 const router = useRouter();
@@ -59,7 +63,9 @@ async function loadComments(id: string) {
   loadError.value = '';
   notice.value = '';
   try {
-    const res = await api.guideComments(id);
+    const res = isAttraction.value
+      ? await api.attractionComments(id)
+      : await api.guideComments(id);
     if (seq !== loadSeq) return;
     comments.value = res.items;
   } catch (err) {
@@ -73,6 +79,14 @@ async function loadComments(id: string) {
 
 watch(
   () => props.guideId,
+  (id) => {
+    if (id) loadComments(id);
+  },
+  { immediate: true },
+);
+
+watch(
+  () => props.attractionId,
   (id) => {
     if (id) loadComments(id);
   },
@@ -173,7 +187,9 @@ async function submit() {
       const up = await api.uploadMany(picked.value.map((p) => p.file));
       images = up.urls || [];
     }
-    const res = await api.addGuideComment(props.guideId, { text: content, images });
+    const res = isAttraction.value
+      ? await api.addAttractionComment(targetId.value, { text: content, images })
+      : await api.addGuideComment(targetId.value, { text: content, images });
     comments.value = [{ ...res.comment, replies: [] }, ...comments.value];
     text.value = '';
     for (const p of picked.value) URL.revokeObjectURL(p.preview);
@@ -336,7 +352,7 @@ function onKeydown(e: KeyboardEvent) {
 
     <p v-else-if="loadError" class="c-empty">
       {{ loadError }}
-      <button type="button" @click="loadComments(guideId)">重试</button>
+      <button type="button" @click="loadComments(targetId)">重试</button>
     </p>
 
     <p v-else-if="!comments.length" class="c-empty">还没有评论，来写第一条吧</p>
@@ -402,6 +418,7 @@ function onKeydown(e: KeyboardEvent) {
         <div v-if="replyTarget?.comment.id === root.id" class="c-reply-box-wrap">
           <CommentReplyBox
             :guide-id="guideId"
+            :attraction-id="attractionId"
             :parent-id="root.id"
             :reply-to="root"
             @cancel="replyTarget = null"
@@ -476,6 +493,7 @@ function onKeydown(e: KeyboardEvent) {
             >
               <CommentReplyBox
                 :guide-id="guideId"
+                :attraction-id="attractionId"
                 :parent-id="root.id"
                 :reply-to="r"
                 @cancel="replyTarget = null"

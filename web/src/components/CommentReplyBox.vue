@@ -6,7 +6,8 @@ import { compressImage } from '@/lib/image';
 import AppIcon from './AppIcon.vue';
 
 const props = defineProps<{
-  guideId: string;
+  guideId?: string;
+  attractionId?: string;
   parentId: string;
   replyTo: GuideComment;
 }>();
@@ -102,12 +103,15 @@ async function submit() {
       const up = await api.uploadMany(picked.value.map((p) => p.file));
       images = up.urls || [];
     }
-    const res = await api.addGuideComment(props.guideId, {
+    const payload = {
       text: content,
       images,
       parentId: props.parentId,
       replyToId: props.replyTo.id,
-    });
+    };
+    const res = props.attractionId
+      ? await api.addAttractionComment(props.attractionId, payload)
+      : await api.addGuideComment(props.guideId || '', payload);
     for (const p of picked.value) URL.revokeObjectURL(p.preview);
     picked.value = [];
     text.value = '';

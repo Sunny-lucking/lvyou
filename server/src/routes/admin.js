@@ -190,11 +190,13 @@ adminApi.get(
 
     const [recentComments, recentUsers, recentGuides] = await Promise.all([
       query(
-        `SELECT c.id, c.text, c.created_at, c.guide_id, c.user_id,
-                u.name AS user_name, g.title AS guide_title
+        `SELECT c.id, c.text, c.created_at, c.guide_id, c.attraction_id, c.user_id,
+                u.name AS user_name,
+                COALESCE(g.title, CONCAT('景点 · ', a.name), '内容已删除') AS guide_title
          FROM comments c
          LEFT JOIN users u ON u.id = c.user_id
          LEFT JOIN guides g ON g.id = c.guide_id
+         LEFT JOIN attractions a ON a.id = c.attraction_id
          ORDER BY c.created_at DESC LIMIT 6`,
       ),
       query('SELECT id, name, email, created_at FROM users ORDER BY created_at DESC LIMIT 6'),
@@ -407,11 +409,12 @@ adminApi.get(
     const args = q ? [`%${q}%`] : [];
     const [rows, total] = await Promise.all([
       query(
-        `SELECT c.id, c.guide_id, c.user_id, c.text, c.images, c.parent_id, c.created_at,
-                u.name AS user_name, g.title AS guide_title
+        `SELECT c.id, c.guide_id, c.attraction_id, c.user_id, c.text, c.images, c.parent_id, c.created_at,
+                u.name AS user_name, g.title AS guide_title, a.name AS attraction_name
          FROM comments c
          LEFT JOIN users u ON u.id = c.user_id
          LEFT JOIN guides g ON g.id = c.guide_id
+         LEFT JOIN attractions a ON a.id = c.attraction_id
          ${whereSql} ORDER BY c.created_at DESC LIMIT ? OFFSET ?`,
         [...args, limit, offset],
       ),
@@ -421,8 +424,10 @@ adminApi.get(
       total: num(total[0]?.n),
       items: rows.map((r) => ({
         id: r.id,
-        guideId: r.guide_id,
-        guideTitle: r.guide_title || '（攻略已删除）',
+        guideId: r.guide_id || null,
+        attractionId: r.attraction_id || null,
+        guideTitle: r.guide_title
+          || (r.attraction_name ? `景点 · ${r.attraction_name}` : '（内容已删除）'),
         userId: r.user_id,
         userName: r.user_name || r.user_id,
         text: r.text,

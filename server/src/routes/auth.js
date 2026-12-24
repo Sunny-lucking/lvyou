@@ -14,6 +14,11 @@ import {
   destroySession,
   publicUser,
   requireAuth,
+  SESSION_COOKIE,
+  sessionCookieOptions,
+  parseCookies,
+  tokenFromRequest,
+  userFromToken,
 } from '../lib/auth.js';
 import { isMailConfigured, sendVerifyCode } from '../lib/mailer.js';
 
@@ -75,6 +80,8 @@ authApi.post('/auth/login', async (req, res) => {
   const user = await findOrCreateUser(email);
   const token = await issueSession(user.id);
 
+  // 三站共享登录态：Path=/ 让 /gold/、/wodi/ 自动带上这张会话 Cookie
+  res.cookie(SESSION_COOKIE, token, sessionCookieOptions(req));
   res.json({ token, user: publicUser(user) });
 });
 
@@ -82,8 +89,40 @@ authApi.get('/auth/me', (req, res) => {
   res.json({ user: publicUser(req.user) });
 });
 
-authApi.post('/auth/logout', requireAuth, async (req, res) => {
-  await destroySession(req.token);
+/** 供同机游戏后端内网验票（仅 loopback 可调用，可选共享密钥） */
+authApi.get('/auth/verify', async (req, res) => {
+  const remote = String(req.socket.remoteAddress || '');
+  const isLoopback = /^(127\.|::1$|::ffff:127\.)/.test(remote);
+  const secret = (process.env.AUTH_INTERNAL_SECRET || '').trim();
+  const secretOk = !secret || req.headers['x-internal-token'] === secret;
+  if (!isLoopback || !secretOk) {
+    return res.status(403).json({ error: '禁止访问' });
+  }
+  const token = tokenFromRequest(req);
+  const user = token ? await userFromToken(token) : null;
+  if (!user) {
+    return res.status(401).json({ error: '请先登录', code: 'UNAUTHORIZED' });
+  }
+  res.json({ user: publicUser(user) });
+});
+
+authApi.post('/auth/logout', async (req, res) => {
+  // Cookie 与 Bearer 可能指向不同会话（旧客户端同时携带），一起销毁，避免遗漏残留会话
+  const tokens = new Set();
+  if (req.token) tokens.add(req.token);
+  const cookieToken = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  if (cookieToken) tokens.add(cookieToken);
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    const bearer = header.slice(7).trim();
+    if (bearer) tokens.add(bearer);
+  }
+  await Promise.all([...tokens].map((token) => destroySession(token)));
+  res.clearCookie(SESSION_COOKIE, {
+    path: '/',
+    sameSite: 'lax',
+    secure: sessionCookieOptions(req).secure,
+  });
   res.json({ ok: true });
 });
 

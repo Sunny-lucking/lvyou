@@ -9,3 +9,8 @@ import './styles/global.css';
 Promise.all([loadConfig(), initAuth()]).finally(() => {
   createApp(App).use(router).mount('#app');
 });
+
+// 从其他应用（/gold/、/wodi/）切回主站标签页时，同步三站共享登录态
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void initAuth();
+});

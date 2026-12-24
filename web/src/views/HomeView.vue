@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/client';
 import type { GuideSummary } from '@/types';
 import GuideCard from '@/components/GuideCard.vue';
+import DiscoverSwitch from '@/components/DiscoverSwitch.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { consumeBrowserBack, feedKey, homeFeed } from '@/stores/homeFeed';
 import { auth } from '@/stores/auth';
@@ -280,6 +281,7 @@ watch(
     <div class="container">
       <div class="filters">
         <div class="chips">
+          <DiscoverSwitch active="guides" />
           <button class="chip" :class="{ active: !activeTag }" type="button" @click="pickTag('')">
             全部
           </button>

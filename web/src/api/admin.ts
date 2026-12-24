@@ -104,7 +104,8 @@ export interface UserRow {
 
 export interface CommentRow {
   id: string;
-  guideId: string;
+  guideId: string | null;
+  attractionId?: string | null;
   guideTitle: string;
   userId: string;
   userName: string;

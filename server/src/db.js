@@ -507,7 +507,8 @@ function commentFromRow(row) {
   if (!row) return null;
   return {
     id: row.id,
-    guideId: row.guide_id,
+    guideId: row.guide_id || null,
+    attractionId: row.attraction_id || null,
     userId: row.user_id,
     text: row.text || '',
     images: fromJson(row.images, []),
@@ -525,6 +526,19 @@ export async function getCommentsByGuide(guideId) {
   return rows.map(commentFromRow);
 }
 
+export async function getCommentsByAttraction(attractionId) {
+  const rows = await query(
+    'SELECT * FROM comments WHERE attraction_id=? ORDER BY created_at DESC, id DESC',
+    [attractionId],
+  );
+  return rows.map(commentFromRow);
+}
+
+export async function attractionExists(id) {
+  const rows = await query('SELECT id FROM attractions WHERE id=? LIMIT 1', [id]);
+  return rows.length > 0;
+}
+
 export async function getComment(id) {
   const rows = await query('SELECT * FROM comments WHERE id=? LIMIT 1', [id]);
   return commentFromRow(rows[0]) || null;
@@ -532,10 +546,11 @@ export async function getComment(id) {
 
 export async function insertComment(comment) {
   await query(
-    'INSERT INTO comments (id, guide_id, user_id, text, images, parent_id, reply_to_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO comments (id, guide_id, attraction_id, user_id, text, images, parent_id, reply_to_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       comment.id,
-      comment.guideId,
+      comment.guideId || null,
+      comment.attractionId || null,
       comment.userId,
       comment.text || '',
       toJson(comment.images || [], '[]'),

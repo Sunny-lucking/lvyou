@@ -25,7 +25,7 @@ export function loadAmap(): Promise<any> {
 
   promise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}`;
+    script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.DistrictSearch`;
     script.async = true;
     script.onload = () => {
       if (w.AMap) resolve(w.AMap);

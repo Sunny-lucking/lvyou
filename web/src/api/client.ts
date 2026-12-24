@@ -15,7 +15,11 @@ import type {
   ChatSummary,
   ChatRecord,
   ChatMessage,
+  Footprint,
   ViewedGuide,
+  Attraction,
+  AttractionFacets,
+  AttractionMark,
 } from '@/types';
 
 const BASE = import.meta.env.VITE_API_BASE || '';
@@ -38,20 +42,15 @@ export function setStoredToken(token: string) {
   }
 }
 
-function authHeader(): Record<string, string> {
-  const token = getStoredToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
-    ...authHeader(),
     ...(init.headers as Record<string, string>),
   };
   if (init.body && !(init.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
   }
-  const res = await fetch(`${BASE}${path}`, { ...init, headers });
+  // 登录态统一走三站共享的 HttpOnly Cookie（同源请求自动携带），不再发 Bearer
+  const res = await fetch(`${BASE}${path}`, { ...init, headers, credentials: 'include' });
   const text = await res.text();
   let data: any = null;
   try {
@@ -156,8 +155,67 @@ export const api = {
       method: 'DELETE',
     }),
 
+  /* ---------------- 景点评论（与攻略评论同一套数据结构） ---------------- */
+  attractionComments: (id: string) =>
+    request<{ total: number; items: GuideComment[] }>(`/api/attractions/${id}/comments`),
+
+  addAttractionComment: (
+    id: string,
+    payload: { text: string; images: string[]; parentId?: string; replyToId?: string },
+  ) =>
+    request<{ comment: GuideComment }>(`/api/attractions/${id}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   /* ---------------- 用户 / 关注 ---------------- */
   userProfile: (id: string) => request<{ user: UserProfile }>(`/api/users/${id}`),
+
+  /** 我的足迹：按发布 / 收藏 / 浏览汇总去过的目的地 */
+  footprint: () => request<Footprint>('/api/users/me/footprint'),
+
+  /* ---------------- 国内景点 ---------------- */
+  attractions: (
+    params: {
+      q?: string;
+      province?: string;
+      city?: string;
+      category?: string;
+      level?: string;
+      sort?: string;
+      bbox?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) =>
+    request<{ total: number; items: Attraction[]; hasMore: boolean }>(
+      `/api/attractions${qs(params)}`,
+    ),
+
+  attractionFacets: () => request<AttractionFacets>('/api/attractions/facets'),
+
+  attractionDetail: (id: string) =>
+    request<{
+      attraction: Attraction;
+      guides: GuideSummary[];
+      mark: AttractionMark | null;
+    }>(`/api/attractions/${id}`),
+
+  attractionSearch: (q: string, city?: string) =>
+    request<{ items: Attraction[]; online: boolean }>(
+      `/api/attractions/search${qs({ q, city })}`,
+    ),
+
+  markAttraction: (id: string, status: 'want' | 'visited' | 'clear', note?: string) =>
+    request<{ mark: AttractionMark | null }>(`/api/attractions/${id}/mark`, {
+      method: 'POST',
+      body: JSON.stringify({ status, note }),
+    }),
+
+  myAttractionMarks: () =>
+    request<{ marks: (AttractionMark & { attraction_id: string })[] }>(
+      '/api/attractions/marks/mine',
+    ),
 
   followUser: (id: string, on: boolean) =>
     request<{ isFollowing: boolean; followers: number; following: number }>(

@@ -69,9 +69,10 @@ async function openMediaStream(video: boolean): Promise<MediaStream> {
   }
 }
 
-function signalUrl(token: string) {
+function signalUrl(token = '') {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/signal?token=${encodeURIComponent(token)}`;
+  const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+  return `${proto}//${location.host}/signal${qs}`;
 }
 
 export class CallClient {
@@ -83,6 +84,7 @@ export class CallClient {
   private events: CallEvents;
   private token = '';
   private intentionalClose = false;
+  private autoReconnect = false;
   private reconnectTimer: number | undefined;
 
   /** 当前通话 id（拨出或接听后确定） */
@@ -98,9 +100,10 @@ export class CallClient {
     this.events = events;
   }
 
-  /** 登录后连接信令服务；重复调用安全 */
-  connect(token: string) {
+  /** 登录后连接信令服务；默认靠同源 Cookie 鉴权，token 仅兼容显式传参；重复调用安全 */
+  connect(token = '') {
     this.token = token;
+    this.autoReconnect = true;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -128,8 +131,8 @@ export class CallClient {
         this.cleanupCall();
         this.events.onEnded?.(id, 'disconnected');
       }
-      // 未登录前不要重连
-      if (this.token) {
+      // 主动断开（退出登录）后不重连；异常断开自动重连
+      if (this.autoReconnect) {
         this.reconnectTimer = window.setTimeout(() => this.connect(this.token), 3000);
       }
     };
@@ -142,6 +145,7 @@ export class CallClient {
   /** 退出登录时断开，不再重连 */
   disconnect() {
     this.intentionalClose = true;
+    this.autoReconnect = false;
     if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
     this.cleanupCall();

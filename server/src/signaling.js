@@ -1,6 +1,5 @@
 import { WebSocketServer, WebSocket } from 'ws';
-import { userFromToken } from './lib/auth.js';
-import { publicUser } from './lib/auth.js';
+import { userFromToken, publicUser, parseCookies, SESSION_COOKIE } from './lib/auth.js';
 
 /**
  * WebRTC 语音 / 视频通话信令服务。
@@ -98,7 +97,11 @@ export function attachSignaling(server) {
     }
     if (url.pathname !== '/signal') return; // 其他 upgrade 交给别人处理
 
-    const token = url.searchParams.get('token') || '';
+    // 浏览器 WebSocket 握手会自动带同源 Cookie，优先 query token（兼容旧客户端），否则取共享会话 Cookie
+    const token =
+      url.searchParams.get('token') ||
+      parseCookies(req.headers.cookie)[SESSION_COOKIE] ||
+      '';
     userFromToken(token).then((user) => {
       if (!user) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');

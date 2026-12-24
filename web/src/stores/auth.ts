@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import type { Router } from 'vue-router';
-import { api, getStoredToken, setStoredToken } from '@/api/client';
+import { api, setStoredToken } from '@/api/client';
 import type { AuthUser } from '@/types';
 
 export const auth = reactive({
@@ -20,26 +20,34 @@ export function setFavorites(list: string[]) {
   if (auth.user) auth.user.favorites = list;
 }
 
-/** 启动时用本地 token 换回用户信息 */
-export async function initAuth() {
-  const token = getStoredToken();
-  if (!token) {
-    auth.ready = true;
-    return;
+let inFlight: Promise<void> | null = null;
+
+/**
+ * 用三站共享 Cookie 恢复登录态。
+ * 不再依赖 localStorage token：在 /gold/、/wodi/ 登录后回到主站也能识别。
+ */
+export function initAuth(): Promise<void> {
+  if (!inFlight) {
+    inFlight = (async () => {
+      try {
+        const { user } = await api.authMe();
+        auth.user = user || null;
+      } catch {
+        /* 网络异常时先当未登录，不阻塞页面 */
+      }
+      // 清掉旧版本遗留的本地 token，避免任何残留凭证干扰 Cookie 会话
+      setStoredToken('');
+      auth.ready = true;
+    })().finally(() => {
+      inFlight = null;
+    });
   }
-  try {
-    const { user } = await api.authMe();
-    if (user) auth.user = user;
-    else setStoredToken('');
-  } catch {
-    /* 网络异常时先当未登录，不阻塞页面 */
-  }
-  auth.ready = true;
+  return inFlight;
 }
 
 export async function loginWithCode(email: string, code: string) {
   const res = await api.authLogin(email, code);
-  setStoredToken(res.token);
+  setStoredToken('');
   auth.user = res.user;
   auth.ready = true;
   return res.user;
