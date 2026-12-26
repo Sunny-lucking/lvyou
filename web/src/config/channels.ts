@@ -103,6 +103,16 @@ export const channels: ChannelItem[] = [
     badge: 'NEW',
   },
   {
+    id: 'tingwen',
+    label: '听文',
+    desc: '文章读给你听',
+    icon: 'listen',
+    to: 'https://123.249.108.2/tw/',
+    external: true,
+    group: 'tool',
+    badge: 'NEW',
+  },
+  {
     id: 'tools',
     label: '工具箱',
     desc: '即将上线',
