@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/client';
 import type { Attraction, AttractionFacets, AttractionRegionPref, AttractionRegionProvince } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
 import AttractionCard from '@/components/AttractionCard.vue';
 import DiscoverSwitch from '@/components/DiscoverSwitch.vue';
-import AttractionMap from '@/components/AttractionMap.vue';
 
 const PAGE_SIZE = 24;
 const DIRECT_LABEL = '省直辖县级行政区划';
@@ -36,10 +35,7 @@ const total = ref(0);
 const loading = ref(true);
 const error = ref('');
 const onlineNotice = ref('');
-const viewMode = ref<'list' | 'map'>('list');
 const filterOpen = ref(false);
-const activeId = ref('');
-const selected = ref<Attraction | null>(null);
 
 /** 树：展开的省份 / 地级市，以及每个地级市分组已加载的景点 */
 const expandedProvinces = reactive(new Set<string>());
@@ -98,22 +94,6 @@ const orderedRegions = computed<AttractionRegionProvince[]>(() => {
   const rest = list.slice();
   rest.splice(pIdx, 1);
   return [{ ...p, prefectures: prefs }, ...rest];
-});
-
-/** 地图上显示的景点：当前展开的地级市分组里已加载的景点 */
-const mapItems = computed<Attraction[]>(() => {
-  if (onlineItems.value.length) return onlineItems.value;
-  const out: Attraction[] = [];
-  for (const p of orderedRegions.value) {
-    if (!expandedProvinces.has(p.name)) continue;
-    for (const pf of p.prefectures) {
-      const key = prefKey(p.name, pf.name);
-      if (!expandedPrefs.has(key)) continue;
-      const g = groups[key];
-      if (g?.loaded) out.push(...g.items);
-    }
-  }
-  return out;
 });
 
 function syncFromQuery() {
@@ -197,7 +177,6 @@ async function loadGroup(p: AttractionRegionProvince, pf: AttractionRegionPref, 
     g.total = res.total;
     g.hasMore = res.hasMore;
     g.loaded = true;
-    syncSelection();
   } catch (err) {
     if (groups[key] !== g) return;
     g.error = (err as Error).message || '加载失败';
@@ -207,20 +186,12 @@ async function loadGroup(p: AttractionRegionProvince, pf: AttractionRegionPref, 
   }
 }
 
-function syncSelection() {
-  const list = mapItems.value;
-  const cur = list.find((a) => a.id === activeId.value) || list[0] || null;
-  selected.value = cur;
-  activeId.value = cur?.id || '';
-}
-
 let userTouched = false;
 
 function toggleProvince(name: string) {
   userTouched = true;
   if (expandedProvinces.has(name)) expandedProvinces.delete(name);
   else expandedProvinces.add(name);
-  syncSelection();
 }
 
 async function togglePref(p: AttractionRegionProvince, pf: AttractionRegionPref) {
@@ -228,11 +199,9 @@ async function togglePref(p: AttractionRegionProvince, pf: AttractionRegionPref)
   const key = prefKey(p.name, pf.name);
   if (expandedPrefs.has(key)) {
     expandedPrefs.delete(key);
-    syncSelection();
   } else {
     expandedPrefs.add(key);
     await loadGroup(p, pf, false);
-    syncSelection();
   }
 }
 
@@ -243,10 +212,7 @@ async function expandAll() {
   for (const p of orderedRegions.value) expandedProvinces.add(p.name);
   const all = orderedRegions.value.flatMap((p) => p.prefectures.map((pf) => ({ p, pf })));
   const allCached = all.length > 0 && all.every(({ p, pf }) => groups[prefKey(p.name, pf.name)]?.loaded);
-  if (!allCached && all.length > 24) {
-    syncSelection();
-    return;
-  }
+  if (!allCached && all.length > 24) return;
   expandBusy.value = true;
   try {
     const queue = all.slice();
@@ -260,7 +226,6 @@ async function expandAll() {
     await Promise.all(Array.from({ length: Math.min(4, Math.max(1, queue.length)) }, () => worker()));
   } finally {
     expandBusy.value = false;
-    syncSelection();
   }
 }
 
@@ -268,7 +233,6 @@ function collapseAll() {
   userTouched = true;
   expandedProvinces.clear();
   expandedPrefs.clear();
-  syncSelection();
 }
 
 function findGroupByCity(cityName: string, list: AttractionRegionProvince[]) {
@@ -317,7 +281,7 @@ function applyAutoExpand(res: { total: number; provinces: AttractionRegionProvin
     }
     return;
   }
-  // 无筛选首次进入：默认展开景点最多的省份及其第一个地级市，避免页面和地图空白
+  // 无筛选首次进入：默认展开景点最多的省份及其第一个地级市
   if (!filterText && !province.value) {
     const p = res.provinces[0];
     const pf = p?.prefectures[0];
@@ -336,7 +300,6 @@ async function load() {
   error.value = '';
   onlineNotice.value = '';
   onlineItems.value = [];
-  activeId.value = '';
   userTouched = false;
   clearGroups();
   try {
@@ -365,8 +328,6 @@ async function load() {
       // 用排好序的树（用户所在省市在最前）决定默认展开项
       applyAutoExpand({ total: res.total, provinces: orderedRegions.value });
     }
-    await nextTick();
-    syncSelection();
   } catch (err) {
     if (seq !== loadSeq) return;
     error.value = (err as Error).message || '加载失败';
@@ -374,17 +335,6 @@ async function load() {
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
-}
-
-async function ensureMapContent() {
-  if (mapItems.value.length) return;
-  const p = orderedRegions.value[0];
-  const pf = p?.prefectures[0];
-  if (!p || !pf) return;
-  expandedProvinces.add(p.name);
-  expandedPrefs.add(prefKey(p.name, pf.name));
-  await loadGroup(p, pf, false);
-  syncSelection();
 }
 
 /* ---------------- 当前用户所在省市（排在最前） ---------------- */
@@ -422,8 +372,6 @@ function applyUserLocation(loc: UserLoc) {
   expandedPrefs.clear();
   expandedProvinces.add(p.name);
   expandedPrefs.add(prefKey(p.name, pf.name));
-  activeId.value = '';
-  syncSelection();
   loadGroup(p, pf, false);
 }
 
@@ -464,8 +412,14 @@ function detectUserLocation() {
 }
 
 function pickQuick(c: (typeof QUICK_CATEGORIES)[number]) {
-  if (c.isLevel) applyQuery({ level: level.value === c.key ? undefined : c.key });
-  else applyQuery({ category: category.value === c.key ? undefined : c.key });
+  // 等级（5A/4A）和主题分类互斥：切换其中一个时清掉另一个
+  if (c.isLevel) {
+    applyQuery({ level: level.value === c.key ? undefined : c.key, category: undefined });
+  } else if (c.key === '') {
+    applyQuery({ category: undefined, level: undefined });
+  } else {
+    applyQuery({ category: category.value === c.key ? undefined : c.key, level: undefined });
+  }
 }
 
 function pickProvince(name: string) {
@@ -484,30 +438,7 @@ function submitSearch() {
   applyQuery({ q: keyword.value.trim() || undefined });
 }
 
-function hoverCard(a: Attraction) {
-  activeId.value = a.id;
-  selected.value = a;
-}
-
-function selectAttraction(id: string) {
-  const found = mapItems.value.find((a) => a.id === id);
-  if (found) {
-    selected.value = found;
-    activeId.value = id;
-  }
-  nextTick(() => {
-    document.getElementById(`at-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  });
-}
-
-const isDesktop = ref(false);
-function updateViewport() {
-  isDesktop.value = window.innerWidth >= 1000;
-}
-
 onMounted(() => {
-  updateViewport();
-  window.addEventListener('resize', updateViewport);
   syncFromQuery();
   const cached = readCachedLoc();
   if (cached) userLoc.value = cached;
@@ -515,16 +446,10 @@ onMounted(() => {
   load();
   detectUserLocation();
 });
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', updateViewport);
-});
 watch(() => route.fullPath, () => {
   if (skipRouteWatch) return;
   syncFromQuery();
   load();
-});
-watch(viewMode, (v) => {
-  if (v === 'map') ensureMapContent();
 });
 </script>
 
@@ -592,15 +517,6 @@ watch(viewMode, (v) => {
           <span class="sep" />
           <button class="sort-btn" :class="{ on: sort === 'name' }" type="button" @click="setSort('name')">名称</button>
         </div>
-        <button
-          v-if="!isDesktop"
-          class="chip view-chip"
-          :class="{ active: viewMode === 'map' }"
-          type="button"
-          @click="viewMode = viewMode === 'map' ? 'list' : 'map'"
-        >
-          <AppIcon name="pin" :size="13" /> {{ viewMode === 'map' ? '列表' : '地图' }}
-        </button>
       </div>
 
       <!-- 展开的省市筛选面板 -->
@@ -653,8 +569,7 @@ watch(viewMode, (v) => {
         </div>
       </div>
 
-      <!-- 桌面端左右分栏；移动端列表 / 地图切换 -->
-      <div class="content" :class="{ 'is-map': viewMode === 'map' }">
+      <div class="content">
         <div v-if="loading" class="skeletons">
           <div v-for="i in 6" :key="i" class="skeleton-row">
             <div class="skeleton thumb" />
@@ -678,7 +593,7 @@ watch(viewMode, (v) => {
         </div>
 
         <template v-else>
-          <div v-show="isDesktop || viewMode === 'list'" class="list-pane">
+          <div class="list-pane">
             <!-- 省 → 地级市 → 景点 的折叠目录 -->
             <template v-if="onlineItems.length">
               <section class="prov-group">
@@ -692,8 +607,6 @@ watch(viewMode, (v) => {
                       v-for="a in onlineItems"
                       :key="a.id"
                       :item="a"
-                      :active="activeId === a.id"
-                      @mouseenter="hoverCard(a)"
                     />
                   </div>
                 </div>
@@ -736,8 +649,6 @@ watch(viewMode, (v) => {
                           v-for="a in groupOf(p.name, pf.name)?.items || []"
                           :key="a.id"
                           :item="a"
-                          :active="activeId === a.id"
-                          @mouseenter="hoverCard(a)"
                         />
                         <div v-if="groupOf(p.name, pf.name)?.hasMore" class="more-row">
                           <button
@@ -764,22 +675,6 @@ watch(viewMode, (v) => {
             </template>
 
             <div class="sentinel end">共 {{ total }} 个景点</div>
-          </div>
-
-          <div v-show="isDesktop || viewMode === 'map'" class="map-pane">
-            <AttractionMap :items="mapItems" :active-id="activeId" @select="selectAttraction" />
-            <div v-if="!mapItems.length" class="map-empty">展开地级市后，这里会显示景点位置</div>
-            <RouterLink v-if="!isDesktop && viewMode === 'map' && selected" :to="`/attractions/${selected.id}`" class="map-card">
-              <span class="mc-cover">
-                <img v-if="selected.cover" :src="selected.cover" :alt="selected.name" />
-                <CoverArt v-else :seed="selected.id" :scene="selected.category" :ratio="1" />
-              </span>
-              <span class="mc-body">
-                <strong>{{ selected.name }} <i v-if="selected.level">{{ selected.level }}</i></strong>
-                <small>{{ selected.province }} · {{ selected.city }} · {{ selected.categoryLabel }}</small>
-              </span>
-              <AppIcon name="arrow" :size="15" />
-            </RouterLink>
           </div>
         </template>
       </div>
@@ -937,9 +832,6 @@ watch(viewMode, (v) => {
 
 .chips::-webkit-scrollbar { display: none; }
 
-.view-chip { flex: none; background: var(--brand-soft); color: var(--brand); }
-.view-chip.active { background: var(--brand); color: #fff; }
-
 .sort { display: flex; align-items: center; gap: 10px; flex: none; }
 .sort-btn { font-size: 13.5px; color: var(--ink-3); font-weight: 500; }
 .sort-btn.on { color: var(--ink); font-weight: 700; }
@@ -998,9 +890,13 @@ watch(viewMode, (v) => {
 .rb-btn:disabled { opacity: 0.55; cursor: default; }
 .clear { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--brand); }
 
-.content { display: flex; gap: 20px; align-items: flex-start; }
-.list-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.map-pane { display: none; position: relative; }
+.content { display: block; }
+.list-pane { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+
+@media (min-width: 1000px) {
+  .content,
+  .result-bar { max-width: 760px; margin-left: auto; margin-right: auto; }
+}
 
 /* 省 → 地级市 → 景点 折叠目录：标题行与景点卡片都占满列表宽度 */
 .prov-group {
@@ -1057,21 +953,6 @@ watch(viewMode, (v) => {
 .pref-end { text-align: center; font-size: 11.5px; color: var(--ink-3); opacity: 0.75; padding: 4px 0 2px; }
 .more-row { display: flex; justify-content: center; padding: 2px 0; }
 
-.map-empty {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  padding: 8px 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
-  font-size: 12.5px;
-  color: var(--ink-3);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 .skeletons { width: 100%; display: flex; flex-direction: column; gap: 10px; }
 .skeleton-row { display: flex; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }
 .skeleton.thumb { width: 84px; height: 84px; border-radius: 10px; }
@@ -1081,53 +962,8 @@ watch(viewMode, (v) => {
 .sentinel.end { color: var(--ink-3); opacity: 0.7; }
 .state { padding: 60px 20px; text-align: center; color: var(--ink-3); font-size: 13.5px; }
 
-.map-card {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px;
-  border-radius: 14px;
-  background: #fff;
-  color: inherit;
-  text-decoration: none;
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.18);
-}
-.mc-cover { width: 48px; height: 48px; border-radius: 8px; overflow: hidden; flex: none; }
-.mc-cover img { width: 100%; height: 100%; object-fit: cover; }
-.mc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.mc-body strong { font-size: 14px; }
-.mc-body i { font-style: normal; font-size: 10px; color: var(--brand); }
-.mc-body small { font-size: 11.5px; color: var(--ink-3); }
-
 @media (max-width: 999px) {
   .sort { display: none; }
-  .content.is-map { display: block; }
-  .content.is-map .map-pane {
-    display: block;
-    position: relative;
-    height: calc(100dvh - 240px);
-    min-height: 380px;
-    border-radius: 14px;
-    overflow: hidden;
-  }
-}
-
-@media (min-width: 1000px) {
-  .list-pane { flex: 0 0 40%; max-height: calc(100vh - 200px); overflow-y: auto; padding-right: 4px; }
-  .map-pane {
-    display: block;
-    flex: 1;
-    position: sticky;
-    top: calc(var(--header-h) + 76px);
-    height: calc(100vh - 210px);
-    border-radius: 16px;
-    overflow: hidden;
-    border: 1px solid var(--line);
-  }
 }
 
 @media (max-width: 640px) {

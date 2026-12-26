@@ -140,20 +140,22 @@ watch(
 
       <template v-else>
         <header class="profile-head">
-          <UserAvatar
-            :name="profile.name"
-            :color="profile.avatarColor"
-            :src="profile.avatar"
-            :size="76"
-          />
-          <div class="who">
-            <h1>{{ profile.name }}</h1>
-            <p>{{ profile.bio || '这个人很神秘，什么都没写' }}</p>
-            <p v-if="profile.email" class="email">{{ profile.email }}</p>
+          <div class="head-top">
+            <UserAvatar
+              :name="profile.name"
+              :color="profile.avatarColor"
+              :src="profile.avatar"
+              :size="76"
+            />
+            <div class="who">
+              <h1>{{ profile.name }}</h1>
+              <p>{{ profile.bio || '这个人很神秘，什么都没写' }}</p>
+              <p v-if="profile.email" class="email">{{ profile.email }}</p>
+            </div>
           </div>
           <div v-if="!isMe" class="head-btns">
             <button class="dm-btn" type="button" :disabled="dmBusy" @click="openDm">
-              <AppIcon name="chat" :size="14" />
+              <AppIcon name="chat" :size="15" />
               私信
             </button>
             <button
@@ -163,7 +165,7 @@ watch(
               :disabled="followBusy"
               @click="toggleFollow"
             >
-              <AppIcon :name="profile.isFollowing ? 'check' : 'plus'" :size="14" />
+              <AppIcon :name="profile.isFollowing ? 'check' : 'plus'" :size="15" />
               {{ profile.isFollowing ? '已关注' : '关注' }}
             </button>
           </div>
@@ -297,9 +299,16 @@ watch(
 
 .profile-head {
   display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 0 18px;
+}
+
+.head-top {
+  display: flex;
   align-items: center;
   gap: 16px;
-  padding: 6px 0 18px;
+  min-width: 0;
 }
 
 .who {
@@ -311,6 +320,8 @@ watch(
   font-size: 22px;
   font-weight: 800;
   letter-spacing: -0.02em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .who p {
@@ -324,26 +335,29 @@ watch(
   margin-top: 2px;
   font-size: 11.5px;
   opacity: 0.8;
+  overflow-wrap: anywhere;
 }
 
 .head-btns {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  width: 100%;
 }
 
 .dm-btn {
+  width: 100%;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 36px;
-  padding: 0 14px;
+  justify-content: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 12px;
   border-radius: 999px;
   border: 1px solid var(--line-2);
   background: #fff;
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -353,18 +367,20 @@ watch(
 }
 
 .follow {
-  flex: none;
+  width: 100%;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 36px;
-  padding: 0 18px;
+  justify-content: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--brand);
   color: #fff;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   box-shadow: 0 4px 14px rgba(255, 43, 78, 0.24);
+  white-space: nowrap;
 }
 
 .follow.on {
@@ -374,14 +390,14 @@ watch(
 }
 
 .edit-btn {
-  flex: none;
-  height: 36px;
+  width: 100%;
+  height: 40px;
   padding: 0 16px;
   border-radius: 999px;
   border: 1px solid var(--line-2);
   display: grid;
   place-items: center;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--ink-2);
 }
 

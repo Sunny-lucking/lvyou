@@ -98,7 +98,7 @@ onBeforeUnmount(() => {
       :title="open ? '' : '探索更多内容'"
       @click.stop="toggle"
     >
-      <AppIcon name="portal" :size="19" />
+      <AppIcon name="explore" :size="20" />
     </button>
 
     <Teleport to="body">

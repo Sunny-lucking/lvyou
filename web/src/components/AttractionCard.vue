@@ -5,7 +5,6 @@ import CoverArt from '@/components/CoverArt.vue';
 
 defineProps<{
   item: Attraction;
-  active?: boolean;
 }>();
 </script>
 
@@ -14,7 +13,6 @@ defineProps<{
     :id="`at-${item.id}`"
     :to="`/attractions/${item.id}`"
     class="attraction-card"
-    :class="{ 'is-active': active }"
   >
     <span class="ac-cover">
       <img
@@ -57,8 +55,7 @@ defineProps<{
   color: inherit;
   transition: border-color 0.15s ease, transform 0.15s ease;
 }
-.attraction-card:hover,
-.attraction-card.is-active { border-color: var(--brand); transform: translateY(-1px); }
+.attraction-card:hover { border-color: var(--brand); transform: translateY(-1px); }
 
 .ac-cover {
   flex: none;

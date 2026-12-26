@@ -28,9 +28,9 @@ function openItem(item: ChannelItem) {
 <template>
   <main class="container explore-page">
     <header class="page-head">
-      <p class="eyebrow"><AppIcon name="portal" :size="15" /> EXPLORE</p>
+      <p class="eyebrow"><AppIcon name="explore" :size="15" /> EXPLORE</p>
       <h1>探索更多可能</h1>
-      <p class="lead">游戏、资讯和更多有趣的东西，都藏在这扇门后面。</p>
+      <p class="lead">游戏、资讯和更多有趣的东西，等你来探索。</p>
     </header>
 
     <section v-for="g in groups" :key="g.key" class="section">
