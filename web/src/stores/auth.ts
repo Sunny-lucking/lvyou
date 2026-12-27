@@ -1,7 +1,7 @@
 import { reactive } from 'vue';
 import type { Router } from 'vue-router';
 import { useAuthStore as useSharedAuthStore } from '@peigexing/auth-kit/vue';
-import { api, setStoredToken } from '@/api/client';
+import { setStoredToken } from '@/api/client';
 import type { AuthUser } from '@/types';
 import { pinia } from './pinia';
 
@@ -71,20 +71,18 @@ function setSharedUser(user: AuthUser | null) {
 
 /** 手机号验证码登录（阿里云短信认证）；首次登录由服务端自动注册手机号账号 */
 export async function loginWithPhone(phone: string, code: string) {
-  const res = await api.authPhoneLogin(phone, code);
+  const res = await shared().loginWithPhone(phone, code);
   setStoredToken('');
-  setSharedUser(res.user);
   shared().ready = true;
-  return res.user;
+  return res.user as unknown as AuthUser;
 }
 
 /** H5 一键登录：用 SDK 返回的 spToken 换手机号并登录 */
 export async function loginWithOneClick(spToken: string) {
-  const res = await api.authOneClickLogin(spToken);
+  const res = await shared().loginWithOneClick(spToken);
   setStoredToken('');
-  setSharedUser(res.user);
   shared().ready = true;
-  return res.user;
+  return res.user as unknown as AuthUser;
 }
 
 export async function logout() {
