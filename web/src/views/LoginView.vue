@@ -293,7 +293,9 @@ onBeforeUnmount(() => {
           </p>
           <p v-else-if="phoneSentTo" class="sent">
             <AppIcon name="check" :size="14" />
-            <span>验证码已发送到 <b>{{ phoneSentTo }}</b>，请注意查收短信</span>
+            <span>
+              验证码已发送到 <b>{{ phoneSentTo }}</b>，短信签名显示<b>【恒创联众】</b>就是我们发送的验证码，请注意查收
+            </span>
           </p>
         </template>
 
