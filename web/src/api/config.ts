@@ -6,6 +6,8 @@ export const appConfig = reactive<AppConfig>({
   amapServerEnabled: false,
   aiMock: true,
   mailEnabled: false,
+  phoneLoginEnabled: false,
+  phoneOneClickEnabled: false,
   modes: [],
 });
 

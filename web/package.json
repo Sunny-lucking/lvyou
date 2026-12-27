@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@peigexing/auth-kit": "file:../../shared-auth",
+    "aliyun_numberauthsdk_web": "^2.1.15",
     "pinia": "^2.3.0",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"

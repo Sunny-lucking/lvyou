@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '@/api/client';
 import type { GuideSummary, UserProfile, ViewedGuide } from '@/types';
@@ -36,11 +36,88 @@ const uploadingAvatar = ref(false);
 const profileError = ref('');
 const avatarInput = ref<HTMLInputElement | null>(null);
 
+/* 绑定 / 更换邮箱（手机号注册的账号可在这里绑定邮箱） */
+const bindOpen = ref(false);
+const bindEmail = ref('');
+const bindCode = ref('');
+const bindSending = ref(false);
+const bindSubmitting = ref(false);
+const bindError = ref('');
+const bindDevCode = ref('');
+const bindSentTo = ref('');
+const bindCountdown = ref(0);
+let bindTimer: number | undefined;
+
+const bindEmailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(bindEmail.value.trim()));
+
+function openBindEmail() {
+  bindEmail.value = '';
+  bindCode.value = '';
+  bindError.value = '';
+  bindDevCode.value = '';
+  bindSentTo.value = '';
+  bindCountdown.value = 0;
+  window.clearInterval(bindTimer);
+  bindOpen.value = true;
+}
+
+function onBindCodeInput() {
+  const cleaned = bindCode.value.replace(/\D/g, '').slice(0, 6);
+  if (cleaned !== bindCode.value) bindCode.value = cleaned;
+}
+
+async function sendBindCode() {
+  if (!bindEmailValid.value || bindSending.value || bindCountdown.value > 0) return;
+  bindError.value = '';
+  bindSending.value = true;
+  try {
+    const res = await api.authBindEmailCode(bindEmail.value.trim());
+    bindDevCode.value = res.devCode || '';
+    bindSentTo.value = res.sent ? bindEmail.value.trim() : '';
+    bindCode.value = '';
+    bindCountdown.value = 60;
+    bindTimer = window.setInterval(() => {
+      bindCountdown.value -= 1;
+      if (bindCountdown.value <= 0) window.clearInterval(bindTimer);
+    }, 1000);
+  } catch (err) {
+    bindError.value = (err as Error).message;
+  } finally {
+    bindSending.value = false;
+  }
+}
+
+async function submitBindEmail() {
+  if (!bindEmailValid.value || bindCode.value.trim().length < 4 || bindSubmitting.value) return;
+  bindError.value = '';
+  bindSubmitting.value = true;
+  try {
+    const res = await api.authBindEmail(bindEmail.value.trim(), bindCode.value.trim());
+    auth.user = res.user;
+    bindOpen.value = false;
+    window.clearInterval(bindTimer);
+    if (res.merged) {
+      showToast('已绑定邮箱并同步原账号数据');
+      // 账号 id 已切换为原邮箱账号，整页刷新让各页面/会话状态一次同步干净
+      window.setTimeout(() => window.location.reload(), 700);
+      return;
+    }
+    showToast('邮箱已绑定');
+    load();
+  } catch (err) {
+    bindError.value = (err as Error).message;
+  } finally {
+    bindSubmitting.value = false;
+  }
+}
+
 function openEdit() {
   draftName.value = user.value?.name || '';
   draftBio.value = user.value?.bio || '';
   draftAvatar.value = user.value?.avatar || null;
   profileError.value = '';
+  bindOpen.value = false;
+  bindError.value = '';
   editing.value = true;
 }
 
@@ -206,6 +283,10 @@ onMounted(() => {
   load();
   if (user.value) loadHistory();
 });
+
+onBeforeUnmount(() => {
+  window.clearInterval(bindTimer);
+});
 </script>
 
 <template>
@@ -223,7 +304,7 @@ onMounted(() => {
         <div class="me-info">
           <h1>{{ user?.name || '未登录' }}</h1>
           <p>{{ user?.bio || user?.email || '请先登录' }}</p>
-          <p v-if="user?.bio" class="email">{{ user?.email }}</p>
+          <p v-if="user?.bio" class="email">{{ user?.email || user?.phone }}</p>
         </div>
         <div class="head-actions">
           <button class="ghost-btn" type="button" @click="openEdit">
@@ -396,7 +477,64 @@ onMounted(() => {
               <input v-model="draftBio" type="text" maxlength="60" placeholder="一句话介绍自己（可选）" />
             </label>
 
-            <p class="account">登录邮箱：{{ user?.email }}（不可修改）</p>
+            <div class="account-box">
+              <div class="account-row">
+                <span class="account-label">手机号</span>
+                <span class="account-value">
+                  {{ user?.phone ? user.phone.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2') : '未绑定' }}
+                </span>
+              </div>
+              <div class="account-row">
+                <span class="account-label">登录邮箱</span>
+                <span class="account-value">{{ user?.email || '未绑定' }}</span>
+                <button class="link" type="button" @click="bindOpen ? (bindOpen = false) : openBindEmail()">
+                  {{ user?.email ? '更换' : '绑定邮箱' }}
+                </button>
+              </div>
+              <div v-if="bindOpen" class="bind-box">
+                <p class="bind-hint">
+                  收到邮箱验证码即证明是你的邮箱：如果该邮箱之前注册过账号，验证后会自动绑定本手机号并同步原账号的攻略、收藏、关注等数据。
+                </p>
+                <div class="bind-row">
+                  <input
+                    v-model="bindEmail"
+                    type="email"
+                    inputmode="email"
+                    autocomplete="email"
+                    placeholder="输入要绑定的邮箱"
+                  />
+                  <button
+                    class="bind-btn"
+                    type="button"
+                    :disabled="!bindEmailValid || bindSending || bindCountdown > 0"
+                    @click="sendBindCode"
+                  >
+                    {{ bindCountdown > 0 ? `${bindCountdown}s` : bindSending ? '发送中…' : '获取验证码' }}
+                  </button>
+                </div>
+                <div class="bind-row">
+                  <input
+                    v-model="bindCode"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="6"
+                    placeholder="输入邮箱验证码"
+                    @input="onBindCodeInput"
+                  />
+                  <button
+                    class="bind-btn primary"
+                    type="button"
+                    :disabled="!bindEmailValid || bindCode.trim().length < 4 || bindSubmitting"
+                    @click="submitBindEmail"
+                  >
+                    {{ bindSubmitting ? '绑定中…' : '确认绑定' }}
+                  </button>
+                </div>
+                <p v-if="bindDevCode" class="bind-hint">演示模式：验证码是 <b>{{ bindDevCode }}</b></p>
+                <p v-else-if="bindSentTo" class="bind-hint ok">验证码已发送到 {{ bindSentTo }}，请查收邮箱</p>
+                <p v-if="bindError" class="bind-hint err">{{ bindError }}</p>
+              </div>
+            </div>
             <p v-if="profileError" class="err">{{ profileError }}</p>
 
             <div class="sheet-actions">
@@ -417,7 +555,7 @@ onMounted(() => {
       <ConfirmDialog
         :open="confirmLogout"
         title="退出登录"
-        message="退出后需要重新用邮箱验证码登录，收藏和发布的内容不会丢。"
+        message="退出后需要重新登录，收藏和发布的内容不会丢失。"
         confirm-text="退出登录"
         @cancel="confirmLogout = false"
         @confirm="doLogout"
@@ -894,6 +1032,106 @@ onMounted(() => {
   margin-bottom: 6px;
   font-size: 11.5px;
   color: var(--muted);
+}
+
+.account-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.account-label {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.account-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bind-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-2);
+}
+
+.bind-row {
+  display: flex;
+  gap: 8px;
+}
+
+.bind-row input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  font-size: 13px;
+  outline: none;
+}
+
+.bind-row input:focus {
+  border-color: #ffb7c4;
+  box-shadow: 0 0 0 3px rgba(255, 43, 78, 0.08);
+}
+
+.bind-btn {
+  flex: none;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--brand);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bind-btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.bind-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bind-hint {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.bind-hint.ok {
+  color: #14713d;
+}
+
+.bind-hint.err {
+  color: var(--brand);
 }
 
 .err {

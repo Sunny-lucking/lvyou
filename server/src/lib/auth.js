@@ -5,6 +5,7 @@ import {
   deleteSession,
   getUserById,
   getUserByEmail,
+  getUserByPhone,
   upsertUsers,
   newId,
 } from '../db.js';
@@ -74,6 +75,17 @@ export function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
 }
 
+/** 中国大陆手机号：去掉空格、连字符和 +86 前缀 */
+export function normalizePhone(input) {
+  let digits = String(input || '').replace(/\D/g, '');
+  if (digits.length === 13 && digits.startsWith('86')) digits = digits.slice(2);
+  return digits;
+}
+
+export function isValidPhone(phone) {
+  return /^1[3-9]\d{9}$/.test(phone);
+}
+
 export function issueCode(email, { log = true } = {}) {
   const code = String(crypto.randomInt(100000, 1000000));
   codes.set(email, { code, expiresAt: Date.now() + CODE_TTL, tries: 0 });
@@ -88,7 +100,7 @@ export function revokeCode(email) {
 /* 发送频率限制：同一邮箱 60 秒一次、每小时 5 次 */
 const rate = new Map();
 
-export function checkSendRate(email) {
+export function checkSendRate(email, label = '邮箱') {
   const now = Date.now();
   const rec = rate.get(email) || { lastAt: 0, count: 0, windowStart: now };
 
@@ -102,7 +114,7 @@ export function checkSendRate(email) {
     rec.count = 0;
   }
   if (rec.count >= 5) {
-    return { ok: false, error: '这个邮箱获取验证码太频繁了，请一小时后再试' };
+    return { ok: false, error: `这个${label}获取验证码太频繁了，请一小时后再试` };
   }
 
   rec.count += 1;
@@ -156,6 +168,27 @@ export async function findOrCreateUser(email) {
   return user;
 }
 
+/** 手机号登录：不存在则自动注册一个手机号账号（邮箱为空，后续可在「我的」里绑定邮箱） */
+export async function findOrCreateUserByPhone(phone) {
+  let user = await getUserByPhone(phone);
+  if (!user) {
+    user = {
+      id: newId('u'),
+      email: null,
+      phone,
+      name: `旅友${phone.slice(-4)}`,
+      avatarColor: colorFor(phone),
+      avatar: null,
+      bio: '旅行记录者',
+      favorites: [],
+      following: [],
+      createdAt: new Date().toISOString(),
+    };
+    await upsertUsers([user]);
+  }
+  return user;
+}
+
 export async function issueSession(userId) {
   const token = crypto.randomBytes(24).toString('hex');
   await insertSession(token, userId, Date.now() + SESSION_TTL);
@@ -183,6 +216,7 @@ export function publicUser(user) {
   return {
     id: user.id,
     email: user.email,
+    phone: user.phone || null,
     name: user.name,
     avatarColor: user.avatarColor,
     avatar: user.avatar || null,

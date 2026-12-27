@@ -1,15 +1,18 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { updateUser, UPLOAD_DIR } from '../db.js';
+import { updateUser, UPLOAD_DIR, getUserByEmail } from '../db.js';
 import {
   normalizeEmail,
   isValidEmail,
+  normalizePhone,
+  isValidPhone,
   issueCode,
   revokeCode,
   checkSendRate,
   verifyCode,
   findOrCreateUser,
+  findOrCreateUserByPhone,
   issueSession,
   destroySession,
   publicUser,
@@ -21,6 +24,15 @@ import {
   userFromToken,
 } from '../lib/auth.js';
 import { isMailConfigured, sendVerifyCode } from '../lib/mailer.js';
+import { hasPnvsOneClick, hasPnvsSms } from '../config.js';
+import {
+  PnvsError,
+  getH5AuthToken,
+  getPhoneBySpToken,
+  sendSmsVerifyCode,
+  checkSmsVerifyCode,
+} from '../lib/aliyun-pnvs.js';
+import { mergeAccounts } from '../lib/account-merge.js';
 
 export const authApi = Router();
 
@@ -60,6 +72,9 @@ authApi.post('/auth/code', async (req, res) => {
   } catch (err) {
     revokeCode(email);
     console.error('[auth] 验证码邮件发送失败:', err.message);
+    if (isBadRecipientMailError(err)) {
+      return res.status(400).json({ error: '该邮箱不存在或地址拼写有误，请检查邮箱地址后重试' });
+    }
     return res.status(502).json({
       error: '验证码邮件发送失败，请稍后重试；如果一直失败请联系管理员检查 SMTP 配置',
     });
@@ -124,6 +139,180 @@ authApi.post('/auth/logout', async (req, res) => {
     secure: sessionCookieOptions(req).secure,
   });
   res.json({ ok: true });
+});
+
+/* ---------------- 手机号登录（阿里云号码认证：H5 一键登录 + 短信验证码） ---------------- */
+
+/** 邮件服务商返回「收件人不存在」类错误（如 QQ 邮箱 550 non-existent account） */
+function isBadRecipientMailError(err) {
+  const msg = String(err?.message || '');
+  if (/non-existent account|recipient address|mailbox (not found|unavailable|does not exist)|user not found|no such user|recipient.*not exist/i.test(msg)) {
+    return true;
+  }
+  return /\b550\b/.test(msg) && /recipient|account|mailbox|user/i.test(msg);
+}
+
+function pnvsFail(res, err) {
+  if (err instanceof PnvsError) {
+    return res.status(err.status || 502).json({ error: err.message, code: err.code || undefined });
+  }
+  return res.status(502).json({ error: err?.message || '阿里云认证服务异常' });
+}
+
+/** 获取 H5 一键登录鉴权 token（accessToken + jwtToken） */
+authApi.post('/auth/oneclick/token', async (req, res) => {
+  if (!hasPnvsOneClick()) return res.status(503).json({ error: '一键登录尚未配置' });
+  try {
+    res.json(await getH5AuthToken());
+  } catch (err) {
+    pnvsFail(res, err);
+  }
+});
+
+/** H5 一键登录：用 SDK 返回的 spToken 换手机号，首次登录自动注册并建立会话 */
+authApi.post('/auth/oneclick/login', async (req, res) => {
+  if (!hasPnvsOneClick()) return res.status(503).json({ error: '一键登录尚未配置' });
+  const spToken = typeof req.body?.spToken === 'string' ? req.body.spToken.trim() : '';
+  if (!spToken) return res.status(400).json({ error: '缺少一键登录凭证，请重试' });
+  try {
+    const mobile = await getPhoneBySpToken(spToken);
+    if (!isValidPhone(mobile)) {
+      return res.status(400).json({ error: '获取到的手机号格式异常，请改用短信验证码登录' });
+    }
+    const user = await findOrCreateUserByPhone(mobile);
+    const token = await issueSession(user.id);
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions(req));
+    res.json({ token, user: publicUser(user) });
+  } catch (err) {
+    pnvsFail(res, err);
+  }
+});
+
+/** 发送短信验证码（登录 / 注册） */
+authApi.post('/auth/phone/code', async (req, res) => {
+  if (!hasPnvsSms()) return res.status(503).json({ error: '短信登录尚未配置' });
+  const phone = normalizePhone(req.body?.phone);
+  if (!isValidPhone(phone)) return res.status(400).json({ error: '请输入正确的 11 位手机号' });
+  const rateCheck = checkSendRate(`sms:${phone}`, '手机号');
+  if (!rateCheck.ok) return res.status(429).json({ error: rateCheck.error });
+  try {
+    const result = await sendSmsVerifyCode(phone);
+    res.json({
+      ok: true,
+      phone,
+      ttl: 300,
+      sent: true,
+      ...(result.devCode ? { devCode: result.devCode } : {}),
+    });
+  } catch (err) {
+    pnvsFail(res, err);
+  }
+});
+
+/** 短信验证码登录 / 注册：手机号首次登录自动创建账号 */
+authApi.post('/auth/phone/login', async (req, res) => {
+  if (!hasPnvsSms()) return res.status(503).json({ error: '短信登录尚未配置' });
+  const phone = normalizePhone(req.body?.phone);
+  const code = String(req.body?.code || '').trim();
+  if (!isValidPhone(phone)) return res.status(400).json({ error: '请输入正确的 11 位手机号' });
+  if (!/^\d{4,8}$/.test(code)) return res.status(400).json({ error: '请输入短信验证码' });
+  try {
+    const passed = await checkSmsVerifyCode(phone, code);
+    if (!passed) return res.status(400).json({ error: '验证码不正确或已过期' });
+    const user = await findOrCreateUserByPhone(phone);
+    const token = await issueSession(user.id);
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions(req));
+    res.json({ token, user: publicUser(user) });
+  } catch (err) {
+    pnvsFail(res, err);
+  }
+});
+
+/* ---------------- 绑定 / 更换邮箱（手机号注册的账号可在这里绑定邮箱） ---------------- */
+
+/** 给待绑定的邮箱发送验证码（手机号新账号绑定已注册邮箱时，验证后会自动合并原账号数据） */
+authApi.post('/auth/bind-email/code', requireAuth, async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!isValidEmail(email)) return res.status(400).json({ error: '请输入正确的邮箱地址' });
+  if (email === req.user.email) return res.status(400).json({ error: '当前账号已绑定这个邮箱' });
+  const owner = await getUserByEmail(email);
+  if (owner && owner.id !== req.user.id) {
+    // 已有账号的邮箱：只有「还未绑定邮箱的手机号账号」才能走合并绑定
+    if (req.user.email) return res.status(409).json({ error: '该邮箱已被其他账号绑定' });
+    if (owner.system) return res.status(409).json({ error: '该邮箱已绑定系统账号，无法合并' });
+    if (owner.phone && owner.phone !== req.user.phone) {
+      return res.status(409).json({ error: '该邮箱对应的账号已绑定其他手机号，无法合并' });
+    }
+  }
+
+  const key = `bind:${email}`;
+  const rateCheck = checkSendRate(key);
+  if (!rateCheck.ok) return res.status(429).json({ error: rateCheck.error });
+
+  const mailEnabled = isMailConfigured();
+  const code = issueCode(key, { log: !mailEnabled });
+  if (!mailEnabled) {
+    return res.json({
+      ok: true,
+      email,
+      ttl: 600,
+      devCode: code,
+      hint: '演示模式：没有接邮件服务，验证码直接显示在页面上',
+    });
+  }
+  try {
+    const info = await sendVerifyCode(email, code);
+    console.log(`[auth] 绑定邮箱验证码已发送 -> ${email} (${info.messageId})`);
+    res.json({ ok: true, email, ttl: 600, sent: true });
+  } catch (err) {
+    revokeCode(key);
+    console.error('[auth] 绑定邮箱验证码发送失败', err.message);
+    if (isBadRecipientMailError(err)) {
+      return res.status(400).json({ error: '该邮箱不存在或地址拼写有误，请检查邮箱地址后重试' });
+    }
+    res.status(502).json({ error: '验证码邮件发送失败，请稍后重试' });
+  }
+});
+
+/** 校验邮箱验证码并绑定到当前账号；若邮箱已有老账号且当前是手机号新账号，则合并数据并切换到老账号会话 */
+authApi.post('/auth/bind-email', requireAuth, async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!isValidEmail(email)) return res.status(400).json({ error: '请输入正确的邮箱地址' });
+  if (email === req.user.email) return res.status(400).json({ error: '当前账号已绑定这个邮箱' });
+
+  const key = `bind:${email}`;
+  const check = verifyCode(key, req.body?.code);
+  if (!check.ok) return res.status(400).json({ error: check.error });
+
+  const owner = await getUserByEmail(email);
+  if (owner && owner.id !== req.user.id) {
+    if (req.user.email) return res.status(409).json({ error: '该邮箱已被其他账号绑定' });
+    if (owner.system) return res.status(409).json({ error: '该邮箱已绑定系统账号，无法合并' });
+    if (owner.phone && owner.phone !== req.user.phone) {
+      return res.status(409).json({ error: '该邮箱对应的账号已绑定其他手机号，无法合并' });
+    }
+    try {
+      // 手机号新账号的数据并入原邮箱账号，保留原账号 id 与历史数据，并回绑手机号
+      const merged = await mergeAccounts({ fromUserId: req.user.id, toUserId: owner.id });
+      const token = await issueSession(owner.id);
+      res.cookie(SESSION_COOKIE, token, sessionCookieOptions(req));
+      return res.json({ user: publicUser(merged), merged: true });
+    } catch (err) {
+      if (err?.status) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
+  }
+
+  try {
+    const updated = await updateUser(req.user.id, { email });
+    if (!updated) return res.status(404).json({ error: '用户不存在' });
+    res.json({ user: publicUser(updated) });
+  } catch (err) {
+    if (err?.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: '该邮箱已被其他账号绑定' });
+    }
+    throw err;
+  }
 });
 
 /** 更新昵称 / 简介 / 头像 */

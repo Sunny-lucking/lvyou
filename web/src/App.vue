@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { LoginSheet } from '@peigexing/auth-kit/vue';
 import AppHeader from './components/AppHeader.vue';
 import MobileTabBar from './components/MobileTabBar.vue';
 import CallOverlay from './components/CallOverlay.vue';
@@ -77,8 +76,6 @@ watch(
 
     <CallOverlay />
   </template>
-
-  <LoginSheet />
 
   <footer v-if="!standalone" class="footer">
     <div class="container footer-inner">

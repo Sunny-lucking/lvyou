@@ -329,6 +329,39 @@ export const api = {
 
   authMe: () => request<{ user: AuthUser | null }>('/api/auth/me'),
 
+  /** 手机号验证码登录（阿里云短信认证） */
+  authPhoneCode: (phone: string) =>
+    request<{ ok: boolean; phone: string; ttl: number; sent?: boolean; devCode?: string; hint?: string }>(
+      '/api/auth/phone/code',
+      { method: 'POST', body: JSON.stringify({ phone }) },
+    ),
+  authPhoneLogin: (phone: string, code: string) =>
+    request<{ token: string; user: AuthUser }>('/api/auth/phone/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone, code }),
+    }),
+
+  /** H5 一键登录（阿里云号码认证） */
+  authOneClickToken: () =>
+    request<{ accessToken: string; jwtToken: string }>('/api/auth/oneclick/token', { method: 'POST' }),
+  authOneClickLogin: (spToken: string) =>
+    request<{ token: string; user: AuthUser }>('/api/auth/oneclick/login', {
+      method: 'POST',
+      body: JSON.stringify({ spToken }),
+    }),
+
+  /** 绑定 / 更换邮箱 */
+  authBindEmailCode: (email: string) =>
+    request<{ ok: boolean; email: string; ttl: number; sent?: boolean; devCode?: string; hint?: string }>(
+      '/api/auth/bind-email/code',
+      { method: 'POST', body: JSON.stringify({ email }) },
+    ),
+  authBindEmail: (email: string, code: string) =>
+    request<{ user: AuthUser; merged?: boolean }>('/api/auth/bind-email', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    }),
+
   authLogout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   updateProfile: (payload: { name?: string; bio?: string; avatar?: string | null }) =>

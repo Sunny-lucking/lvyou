@@ -78,7 +78,33 @@ export const CONFIG = {
     fromName: process.env.MAIL_FROM_NAME || '培歌行',
     replyTo: (process.env.MAIL_REPLY_TO || '').trim(),
   },
+  // 阿里云号码认证服务（PNVS）：H5 一键登录 + 短信验证码登录
+  pnvs: {
+    accessKeyId: (process.env.ALIYUN_ACCESS_KEY_ID || process.env.ALIBABA_CLOUD_ACCESS_KEY_ID || '').trim(),
+    accessKeySecret: (process.env.ALIYUN_ACCESS_KEY_SECRET || process.env.ALIBABA_CLOUD_ACCESS_KEY_SECRET || '').trim(),
+    sceneCode: (process.env.PNVS_SCENE_CODE || '').trim(),
+    pageUrl: (process.env.PNVS_PAGE_URL || 'https://123.249.108.2/').trim(),
+    origin: (process.env.PNVS_ORIGIN || 'https://123.249.108.2').trim(),
+    smsSignName: (process.env.SMS_SIGN_NAME || '').trim(),
+    smsTemplateCode: (process.env.SMS_TEMPLATE_CODE || '').trim(),
+    smsTemplateParam: (process.env.SMS_TEMPLATE_PARAM || '{"code":"##code##","min":"5"}').trim(),
+    smsDebugCode: process.env.SMS_DEBUG_CODE === '1',
+    endpoint: (process.env.PNVS_ENDPOINT || 'dypnsapi.aliyuncs.com').trim(),
+  },
 };
 
 export const hasAmap = () => CONFIG.amap.key.length > 0;
 export const hasAi = () => CONFIG.ai.key.length > 0;
+
+/** 阿里云号码认证：H5 一键登录是否可用 */
+export const hasPnvsOneClick = () =>
+  Boolean(CONFIG.pnvs.accessKeyId && CONFIG.pnvs.accessKeySecret && CONFIG.pnvs.sceneCode);
+
+/** 阿里云短信认证是否可用 */
+export const hasPnvsSms = () =>
+  Boolean(
+    CONFIG.pnvs.accessKeyId &&
+      CONFIG.pnvs.accessKeySecret &&
+      CONFIG.pnvs.smsSignName &&
+      CONFIG.pnvs.smsTemplateCode,
+  );

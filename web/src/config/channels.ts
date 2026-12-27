@@ -65,6 +65,16 @@ export const channels: ChannelItem[] = [
     group: 'info',
   },
   {
+    id: 'guides',
+    label: '旅游攻略',
+    desc: '攻略 · 景点 · 足迹',
+    icon: 'compass',
+    to: '/',
+    external: true,
+    group: 'info',
+    badge: 'NEW',
+  },
+  {
     id: 'events',
     label: '活动',
     desc: '即将上线',

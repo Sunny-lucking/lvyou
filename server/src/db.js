@@ -44,6 +44,7 @@ export function userFromRow(row) {
   return {
     id: row.id,
     email: row.email ?? null,
+    phone: row.phone ?? null,
     name: row.name,
     avatarColor: row.avatar_color,
     avatar: row.avatar || null,
@@ -273,6 +274,7 @@ export async function updateGuideStats(id, patch) {
 const USER_COLUMNS = [
   'id',
   'email',
+  'phone',
   'name',
   'avatar_color',
   'avatar',
@@ -291,6 +293,7 @@ function userValues(u) {
   return [
     u.id,
     u.email ?? null,
+    u.phone ?? null,
     u.name || '',
     u.avatarColor ?? null,
     u.avatar ?? null,
@@ -314,7 +317,14 @@ export async function getUserById(id) {
 }
 
 export async function getUserByEmail(email) {
+  if (!email) return null;
   const rows = await query('SELECT * FROM users WHERE email=? LIMIT 1', [email]);
+  return userFromRow(rows[0]);
+}
+
+export async function getUserByPhone(phone) {
+  if (!phone) return null;
+  const rows = await query('SELECT * FROM users WHERE phone=? LIMIT 1', [phone]);
   return userFromRow(rows[0]);
 }
 
@@ -329,6 +339,7 @@ const USER_PATCH_COLUMNS = {
   avatar: 'avatar',
   avatarColor: 'avatar_color',
   email: 'email',
+  phone: 'phone',
   system: 'is_system',
   favorites: 'favorites',
   following: 'following',

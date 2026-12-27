@@ -1,7 +1,7 @@
 import { reactive } from 'vue';
 import type { Router } from 'vue-router';
 import { useAuthStore as useSharedAuthStore } from '@peigexing/auth-kit/vue';
-import { setStoredToken } from '@/api/client';
+import { api, setStoredToken } from '@/api/client';
 import type { AuthUser } from '@/types';
 import { pinia } from './pinia';
 
@@ -13,10 +13,10 @@ const shared = () => useSharedAuthStore(pinia);
 
 export const auth = reactive({
   get user(): AuthUser | null {
-    return shared().user as AuthUser | null;
+    return shared().user as unknown as AuthUser | null;
   },
   set user(v: AuthUser | null) {
-    shared().user = v;
+    (shared() as unknown as { user: AuthUser | null }).user = v;
   },
   get ready(): boolean {
     return shared().ready;
@@ -62,7 +62,29 @@ export async function loginWithCode(email: string, code: string) {
   const res = await shared().loginWithCode(email, code);
   setStoredToken('');
   shared().ready = true;
-  return res.user as AuthUser;
+  return res.user as unknown as AuthUser;
+}
+
+function setSharedUser(user: AuthUser | null) {
+  (shared() as unknown as { user: AuthUser | null }).user = user;
+}
+
+/** 手机号验证码登录（阿里云短信认证）；首次登录由服务端自动注册手机号账号 */
+export async function loginWithPhone(phone: string, code: string) {
+  const res = await api.authPhoneLogin(phone, code);
+  setStoredToken('');
+  setSharedUser(res.user);
+  shared().ready = true;
+  return res.user;
+}
+
+/** H5 一键登录：用 SDK 返回的 spToken 换手机号并登录 */
+export async function loginWithOneClick(spToken: string) {
+  const res = await api.authOneClickLogin(spToken);
+  setStoredToken('');
+  setSharedUser(res.user);
+  shared().ready = true;
+  return res.user;
 }
 
 export async function logout() {
@@ -72,7 +94,7 @@ export async function logout() {
     /* ignore */
   }
   setStoredToken('');
-  shared().user = null;
+  setSharedUser(null);
   shared().ready = true;
 }
 

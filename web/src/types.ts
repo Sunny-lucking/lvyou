@@ -26,7 +26,8 @@ export interface Stats {
 
 export interface AuthUser {
   id: string;
-  email: string;
+  email: string | null;
+  phone?: string | null;
   name: string;
   avatarColor: string;
   avatar?: string | null;
@@ -240,6 +241,8 @@ export interface AppConfig {
   jsKeyTypeOk?: boolean;
   aiMock: boolean;
   mailEnabled?: boolean;
+  phoneLoginEnabled?: boolean;
+  phoneOneClickEnabled?: boolean;
   modes: { key: TravelMode; label: string; color: string }[];
 }
 

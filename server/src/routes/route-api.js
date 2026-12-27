@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { hasAmap, CONFIG } from '../config.js';
+import { hasAmap, hasPnvsOneClick, hasPnvsSms, CONFIG } from '../config.js';
 import { amapRoute, amapPlaceSearch, isJsApiKey } from '../lib/amap.js';
 import { buildMockRoute } from '../lib/mock-route.js';
 import { MODE_META, normalizeModes } from '../lib/geo.js';
@@ -52,6 +52,9 @@ routeApi.get('/config', async (req, res) => {
     jsKeyTypeOk: Boolean(jsKeyOk),
     aiMock: !process.env.AI_API_KEY,
     mailEnabled: isMailConfigured(),
+    // 阿里云号码认证：手机号短信登录 / H5 一键登录是否已配置
+    phoneLoginEnabled: hasPnvsSms(),
+    phoneOneClickEnabled: hasPnvsOneClick(),
     modes: Object.entries(MODE_META).map(([key, v]) => ({
       key,
       label: v.label,

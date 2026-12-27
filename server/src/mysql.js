@@ -75,6 +75,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(64) NOT NULL PRIMARY KEY,
     email VARCHAR(255) NULL UNIQUE,
+    phone VARCHAR(32) NULL UNIQUE,
     name VARCHAR(100) NOT NULL DEFAULT '',
     avatar_color VARCHAR(32) NULL,
     avatar TEXT NULL,
@@ -265,6 +266,9 @@ const COLUMN_MIGRATIONS = [
   `ALTER TABLE comments MODIFY guide_id VARCHAR(64) NULL`,
   `ALTER TABLE comments ADD COLUMN attraction_id VARCHAR(64) NULL`,
   `ALTER TABLE comments ADD INDEX idx_comments_attraction (attraction_id, created_at)`,
+  // 手机号账号登录（阿里云号码认证）：用户表新增可空唯一的手机号
+  `ALTER TABLE users ADD COLUMN phone VARCHAR(32) NULL`,
+  `ALTER TABLE users ADD UNIQUE INDEX uniq_users_phone (phone)`,
 ];
 
 /** 自动建表（幂等） */
