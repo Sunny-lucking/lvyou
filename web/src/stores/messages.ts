@@ -1,32 +1,26 @@
-import { ref } from 'vue';
-import { api } from '@/api/client';
-import { auth } from '@/stores/auth';
+import { computed } from 'vue';
+import { useMessagesStore } from '@peigexing/auth-kit/vue';
+import { pinia } from './pinia';
 
-export const unread = ref(0);
+const store = () => useMessagesStore(pinia);
 
-let timer: number | undefined;
+/** 兼容旧调用：未读数桥接到公共消息 store */
+export const unread = computed({
+  get: () => store().unread,
+  set: (value: number) => {
+    store().unread = value;
+  },
+});
 
-export async function refreshUnread() {
-  if (!auth.user) {
-    unread.value = 0;
-    return;
-  }
-  try {
-    const res = await api.unreadMessages();
-    unread.value = res.count;
-  } catch {
-    /* 未登录或网络错误时忽略 */
-  }
+export function refreshUnread() {
+  return store().refreshUnread();
 }
 
-/** 底部 Tab 用：登录后每 20 秒刷一次未读数 */
+/** 底部 Tab 用：登录后定时刷未读数 */
 export function startUnreadPolling() {
-  stopUnreadPolling();
-  refreshUnread();
-  timer = window.setInterval(refreshUnread, 20000);
+  store().startPolling();
 }
 
 export function stopUnreadPolling() {
-  if (timer) window.clearInterval(timer);
-  timer = undefined;
+  store().stopPolling();
 }
