@@ -1,15 +1,37 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import {
+  channels,
+  getVisitedChannels,
+  groupLabels,
+  groupOrder,
+  markChannelVisited,
+  shouldShowChannelBadge,
+  type ChannelGroup,
+  type ChannelItem,
+} from '@peigexing/auth-kit/vue';
 import AppIcon from '@/components/AppIcon.vue';
-import { channels, groupLabels, type ChannelGroup, type ChannelItem } from '@/config/channels';
+
+/** 公共 channels 用 SharedIcon 的图标名；主站 AppIcon 里「听文」叫 listen */
+const ICON_ALIAS: Record<string, string> = { book: 'listen' };
+function iconOf(name: string): string {
+  return ICON_ALIAS[name] || name;
+}
 
 const router = useRouter();
+const visited = reactive(new Set<string>(getVisitedChannels()));
+function syncVisited() {
+  visited.clear();
+  for (const id of getVisitedChannels()) visited.add(id);
+}
+onMounted(() => window.addEventListener('focus', syncVisited));
+onBeforeUnmount(() => window.removeEventListener('focus', syncVisited));
 
 const toast = ref('');
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-const groups = (['game', 'info', 'tool'] as ChannelGroup[])
+const groups = (groupOrder as ChannelGroup[])
   .map((key) => ({ key, label: groupLabels[key], items: channels.filter((c) => c.group === key) }))
   .filter((g) => g.items.length > 0);
 
@@ -20,6 +42,9 @@ function openItem(item: ChannelItem) {
     timer = setTimeout(() => (toast.value = ''), 2000);
     return;
   }
+  // 点击访问后记录，对应的 NEW 角标不再显示
+  markChannelVisited(item.id);
+  visited.add(item.id);
   if (item.external) location.assign(item.to);
   else router.push(item.to);
 }
@@ -44,11 +69,11 @@ function openItem(item: ChannelItem) {
           type="button"
           @click="openItem(item)"
         >
-          <span class="card-ico"><AppIcon :name="item.icon" :size="26" /></span>
+          <span class="card-ico"><AppIcon :name="iconOf(item.icon)" :size="26" /></span>
           <span class="card-body">
             <span class="card-title">
               {{ item.label }}
-              <i v-if="item.badge" class="card-badge">{{ item.badge }}</i>
+              <i v-if="shouldShowChannelBadge(item.badge, item.id, visited)" class="card-badge">{{ item.badge }}</i>
             </span>
             <span class="card-desc">{{ item.desc }}</span>
           </span>
