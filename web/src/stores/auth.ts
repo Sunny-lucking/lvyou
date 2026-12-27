@@ -1,11 +1,29 @@
 import { reactive } from 'vue';
 import type { Router } from 'vue-router';
-import { api, setStoredToken } from '@/api/client';
+import { useAuthStore as useSharedAuthStore } from '@peigexing/auth-kit/vue';
+import { setStoredToken } from '@/api/client';
 import type { AuthUser } from '@/types';
+import { pinia } from './pinia';
+
+/**
+ * 登录态统一由 @peigexing/auth-kit 的共享 store 维护（HttpOnly Cookie p_session）。
+ * 这里保留原来的 `auth` 响应式对象接口，让项目内既有调用无需改动。
+ */
+const shared = () => useSharedAuthStore(pinia);
 
 export const auth = reactive({
-  user: null as AuthUser | null,
-  ready: false,
+  get user(): AuthUser | null {
+    return shared().user as AuthUser | null;
+  },
+  set user(v: AuthUser | null) {
+    shared().user = v;
+  },
+  get ready(): boolean {
+    return shared().ready;
+  },
+  set ready(v: boolean) {
+    shared().ready = v;
+  },
 });
 
 export function isLoggedIn() {
@@ -22,22 +40,17 @@ export function setFavorites(list: string[]) {
 
 let inFlight: Promise<void> | null = null;
 
-/**
- * 用三站共享 Cookie 恢复登录态。
- * 不再依赖 localStorage token：在 /gold/、/wodi/ 登录后回到主站也能识别。
- */
+/** 用三站共享 Cookie 恢复登录态（GET /api/auth/me），并清掉旧版本遗留的本地 token */
 export function initAuth(): Promise<void> {
   if (!inFlight) {
     inFlight = (async () => {
       try {
-        const { user } = await api.authMe();
-        auth.user = user || null;
+        await shared().refresh();
       } catch {
         /* 网络异常时先当未登录，不阻塞页面 */
       }
-      // 清掉旧版本遗留的本地 token，避免任何残留凭证干扰 Cookie 会话
       setStoredToken('');
-      auth.ready = true;
+      shared().ready = true;
     })().finally(() => {
       inFlight = null;
     });
@@ -46,21 +59,21 @@ export function initAuth(): Promise<void> {
 }
 
 export async function loginWithCode(email: string, code: string) {
-  const res = await api.authLogin(email, code);
+  const res = await shared().loginWithCode(email, code);
   setStoredToken('');
-  auth.user = res.user;
-  auth.ready = true;
-  return res.user;
+  shared().ready = true;
+  return res.user as AuthUser;
 }
 
 export async function logout() {
   try {
-    await api.authLogout();
+    await shared().logout();
   } catch {
     /* ignore */
   }
   setStoredToken('');
-  auth.user = null;
+  shared().user = null;
+  shared().ready = true;
 }
 
 /** 需要登录的操作：未登录就跳登录页，登录后回到当前页 */
