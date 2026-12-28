@@ -53,6 +53,7 @@ const router = createRouter({
     },
     { path: '/chat', name: 'chat', component: () => import('@/views/ChatView.vue') },
     { path: '/explore', name: 'explore', component: () => import('@/views/ExploreView.vue') },
+    { path: '/app', name: 'app', component: () => import('@/views/AppDownloadView.vue') },
     {
       path: '/games/undercover',
       name: 'undercover',
