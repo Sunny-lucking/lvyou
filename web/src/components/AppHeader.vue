@@ -57,6 +57,7 @@ function goBack() {
     :back="showBack"
     me-to="/me"
     login-to="/login"
+    guide-key="lvyou"
     @back="goBack"
   >
     <template #actions>
